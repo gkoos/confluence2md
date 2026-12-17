@@ -163,16 +163,21 @@ func (cs *CrawlSession) Run(ctx context.Context, seeds []store.PageRef) (map[str
 		go cs.worker(ctx, &workerWg)
 	}
 
-	// Enqueue seed pages at depth 0
+	// Enqueue seed pages at depth 0. The send happens outside the lock: a bounded queue can
+	// block here, and a worker that has to take cs.mu to record its own work could never drain
+	// the queue that the blocked send is waiting on.
 	for _, seed := range seeds {
 		key := seed.Key()
 		cs.mu.Lock()
-		if !cs.visited[key] {
+		shouldEnqueue := !cs.visited[key]
+		if shouldEnqueue {
 			cs.visited[key] = true
 			cs.pendingWork.Add(1)
-			cs.queue <- queueItem{host: seed.Host, pageID: seed.ID, depth: 0}
 		}
 		cs.mu.Unlock()
+		if shouldEnqueue {
+			cs.queue <- queueItem{host: seed.Host, pageID: seed.ID, depth: 0}
+		}
 	}
 
 	// Wait for all pending work to complete
