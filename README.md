@@ -27,9 +27,9 @@ What you get:
 - A human-friendly `index.md` start page with crawl summary and seed links.
 - A `metadata.json` index with page metadata plus incoming/outgoing link graph data.
 
-## Part of the `confluence2md` Platform
+## Part of the Eris Platform
 
-`confluence2md` is the first step in a three-tool local Confluence knowledge pipeline. Pair it with [`confluence2md-indexer`](https://github.com/gkoos/confluence2md-indexer) to build a searchable SQLite index, and [`confluence2md-mcp`](https://github.com/gkoos/confluence2md-mcp) to query it from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
+`confluence2md` is the collection step of the [Eris](https://github.com/gkoos/eris) platform. Pair it with [`eris`](https://github.com/gkoos/eris) to build a searchable SQLite index from its export (or from folders and documents directly), and [`eris-mcp`](https://github.com/gkoos/eris-mcp) to query that index from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
 
 ## What It Does
 
@@ -273,7 +273,7 @@ A run that ends with code 4 or 5 does not run the post-crawl hook.
 
 You can configure an optional post-crawl hook command in `config.yaml` to trigger follow-up automation after a successful crawl.
 
-The primary use case is running [confluence2md-indexer](https://github.com/gkoos/confluence2md-indexer) so the local search index is refreshed immediately after crawling.
+The primary use case is running [`eris`](https://github.com/gkoos/eris) so the local search index is refreshed immediately after crawling.
 
 Behavior:
 
@@ -288,11 +288,11 @@ Example:
 ```yaml
 post_crawl_hook:
   command:
-    - confluence2md-indexer
+    - eris
     - index
     - ./output
     - --db
-    - ./output/confluence2md-index.db
+    - ./output/eris.db
 ```
 
 After each run a summary is printed to stdout:
