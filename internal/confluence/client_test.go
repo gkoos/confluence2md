@@ -50,7 +50,7 @@ func TestRequestRouting_PerMode(t *testing.T) {
 				case "/wiki/api/v2/pages/123":
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"id":"123","title":"Page","status":"current"}`))
-				case "/wiki/api/v2/pages/123/children":
+				case "/wiki/api/v2/pages/123/direct-children":
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte(`{"results":[]}`))
 				case "/wiki/api/v2/pages/123/attachments":
@@ -110,7 +110,7 @@ func TestRequestRouting_PerMode(t *testing.T) {
 
 			wantPaths := map[string]bool{
 				"/wiki/api/v2/pages/123":                                  true,
-				"/wiki/api/v2/pages/123/children":                         true,
+				"/wiki/api/v2/pages/123/direct-children":                  true,
 				"/wiki/api/v2/pages/123/attachments":                      true,
 				"/wiki/api/v2/pages/123/footer-comments":                  true,
 				"/wiki/rest/api/search":                                   true,

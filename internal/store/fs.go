@@ -28,6 +28,7 @@ type PageRecord struct {
 	Depth               int       `json:"depth"`
 	FetchError          string    `json:"fetch_error,omitempty"`           // non-empty if fetch/convert failed
 	OutgoingLinks       []string  `json:"outgoing_links"`                  // page IDs this page links to
+	ContentLinks        []string  `json:"content_links"`                   // links from page content, comments and macros
 	IncomingLinks       []string  `json:"incoming_links"`                  // page IDs that link to this page
 	Attachments         []string  `json:"attachments,omitempty"`           // saved filenames in attachments/
 	AttachmentSignature string    `json:"attachment_signature,omitempty"`  // stable attachment metadata signature for dirty checks

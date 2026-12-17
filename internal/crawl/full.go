@@ -30,6 +30,7 @@ type CrawledPage struct {
 	CanonicalURL         string
 	SpaceKey             string
 	OutgoingLinks        []store.PageRef // host-scoped refs of all linked pages
+	ContentLinks         []store.PageRef // links from page content, comments and macros, without child pages
 	ExternalLinksSkipped int
 	Version              int
 	SourceURL            string
@@ -403,20 +404,6 @@ func (cs *CrawlSession) processFullNode(ctx context.Context, host string, pageID
 		page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, commentRefs...))
 	}
 
-	// If the page contains a "children" macro, or follow_children is enabled,
-	// child pages are not represented as inline links in ADF — fetch them via
-	// the API and add to outgoing links.
-	if links.HasChildrenMacro(fetchedPage.Body.ADF.Value) || cs.config.Crawl.FollowChildren {
-		childIDs, err := client.GetPageChildIDs(ctx, pageID)
-		if err != nil {
-			// Non-fatal: log but continue with whatever inline links we already have.
-			fmt.Printf("  [D%d] WARN  %d — children macro fetch failed: %v\n", depth, pageID, err)
-			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("children macro fetch failed: %v", err)})
-		} else {
-			page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, refsForHost(host, childIDs)...))
-		}
-	}
-
 	// If the page contains a "contentbylabel" macro, the listed pages are not
 	// represented as inline links in ADF — execute the embedded CQL query and
 	// add matching page IDs to the outgoing link set.
@@ -451,6 +438,25 @@ func (cs *CrawlSession) processFullNode(ctx context.Context, host string, pageID
 				title, siteBase, id)
 		}
 		page.Markdown += relatedBuf.String()
+	}
+
+	// If the page contains a "children" macro, or follow_children is enabled,
+	// child pages are not represented as inline links in ADF — fetch them via
+	// the API and add to outgoing links. Content links are recorded first so
+	// that updates mode can refresh children without re-fetching the page.
+	page.ContentLinks = append([]store.PageRef{}, page.OutgoingLinks...)
+	if links.HasChildrenMacro(fetchedPage.Body.ADF.Value) || cs.config.Crawl.FollowChildren {
+		childIDs, err := client.GetPageChildIDs(ctx, pageID)
+		if err != nil {
+			// Non-fatal: keep the children recorded by the previous run, if any.
+			fmt.Printf("  [D%d] WARN  %d — child page fetch failed: %v\n", depth, pageID, err)
+			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("child page fetch failed: %v", err)})
+			if previous, ok := cs.previousPages[store.PageKey(host, pageID)]; ok {
+				page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, previousChildRefs(previous, host)...))
+			}
+		} else {
+			page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, refsForHost(host, childIDs)...))
+		}
 	}
 
 	if !cs.dryRun {
@@ -514,11 +520,26 @@ func (cs *CrawlSession) processUpdatesNode(ctx context.Context, host string, pag
 		return cs.processFullNode(ctx, host, pageID, depth)
 	}
 
+	// Older metadata cannot distinguish content links from previously discovered children.
+	if cs.config.Crawl.FollowChildren && previous.ContentLinks == nil {
+		return cs.processFullNode(ctx, host, pageID, depth)
+	}
+
 	if isDirtyComparedToPrevious(previous, state, cs.config.Attachments.Download) {
 		return cs.processFullNode(ctx, host, pageID, depth)
 	}
 
 	outgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, host)
+	content := parseOutgoingLinkRefs(previous.ContentLinks, host)
+	if cs.config.Crawl.FollowChildren {
+		childIDs, err := client.GetPageChildIDs(ctx, pageID)
+		if err != nil {
+			fmt.Printf("  [D%d] WARN  %d — child page fetch failed: %v\n", depth, pageID, err)
+			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("child page fetch failed: %v", err)})
+		} else {
+			outgoing = links.DedupPageRefs(append(append([]store.PageRef{}, content...), refsForHost(host, childIDs)...))
+		}
+	}
 	cleanPage := &CrawledPage{
 		ID:                  pageID,
 		Host:                host,
@@ -528,6 +549,7 @@ func (cs *CrawlSession) processUpdatesNode(ctx context.Context, host string, pag
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
 		OutgoingLinks:       outgoing,
+		ContentLinks:        content,
 		Version:             previous.Version,
 		SourceURL:           previous.SourceURL,
 		CrawledAt:           previous.CrawledAt,
@@ -586,6 +608,27 @@ func isDirtyComparedToPrevious(previous store.PageRecord, current *confluence.Pa
 		}
 	}
 	return false
+}
+
+// previousChildRefs returns the child pages recorded for a page: its outgoing
+// links minus its content links. Metadata without content links cannot separate
+// the two, so all outgoing links are returned.
+func previousChildRefs(previous store.PageRecord, host string) []store.PageRef {
+	outgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, host)
+	if previous.ContentLinks == nil {
+		return outgoing
+	}
+	content := make(map[store.PageRef]bool, len(previous.ContentLinks))
+	for _, ref := range parseOutgoingLinkRefs(previous.ContentLinks, host) {
+		content[ref] = true
+	}
+	children := make([]store.PageRef, 0, len(outgoing))
+	for _, ref := range outgoing {
+		if !content[ref] {
+			children = append(children, ref)
+		}
+	}
+	return children
 }
 
 func refsForHost(host string, ids []int64) []store.PageRef {

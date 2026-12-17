@@ -200,17 +200,25 @@ func pruneDeletedOutgoingLinks(crawlResults map[string]*crawl.CrawledPage, delet
 		return
 	}
 	for _, crawledPage := range crawlResults {
-		if crawledPage == nil || crawledPage.Deleted || len(crawledPage.OutgoingLinks) == 0 {
+		if crawledPage == nil || crawledPage.Deleted {
 			continue
 		}
-		filtered := crawledPage.OutgoingLinks[:0]
-		for _, target := range crawledPage.OutgoingLinks {
-			if _, deleted := deletedPageIDs[target.Key()]; !deleted {
-				filtered = append(filtered, target)
-			}
-		}
-		crawledPage.OutgoingLinks = filtered
+		crawledPage.OutgoingLinks = withoutDeletedRefs(crawledPage.OutgoingLinks, deletedPageIDs)
+		crawledPage.ContentLinks = withoutDeletedRefs(crawledPage.ContentLinks, deletedPageIDs)
 	}
+}
+
+func withoutDeletedRefs(refs []store.PageRef, deletedPageIDs map[string]struct{}) []store.PageRef {
+	if len(refs) == 0 {
+		return refs
+	}
+	filtered := refs[:0]
+	for _, target := range refs {
+		if _, deleted := deletedPageIDs[target.Key()]; !deleted {
+			filtered = append(filtered, target)
+		}
+	}
+	return filtered
 }
 
 func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawledPage *crawl.CrawledPage) error {
@@ -240,6 +248,10 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 	record.Depth = crawledPage.Depth
 	record.Host = crawledPage.Host
 	record.OutgoingLinks = pageRefsToStringIDs(crawledPage.OutgoingLinks)
+	if previous.ContentLinks != nil {
+		// Keep nil for older metadata so the next run still knows it lacks content links.
+		record.ContentLinks = pageRefsToStringIDs(crawledPage.ContentLinks)
+	}
 	record.IncomingLinks = []string{}
 	if strings.TrimSpace(crawledPage.AttachmentSignature) != "" {
 		record.AttachmentSignature = crawledPage.AttachmentSignature
@@ -345,6 +357,7 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		SpaceKey:            crawledPage.SpaceKey,
 		Depth:               crawledPage.Depth,
 		OutgoingLinks:       pageRefsToStringIDs(crawledPage.OutgoingLinks),
+		ContentLinks:        pageRefsToStringIDs(crawledPage.ContentLinks),
 		IncomingLinks:       []string{},
 		Attachments:         savedAttachments,
 		AttachmentSignature: crawledPage.AttachmentSignature,

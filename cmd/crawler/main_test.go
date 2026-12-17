@@ -735,7 +735,7 @@ func TestPruneDeletedOutgoingLinksFiltersEverySurvivingPage(t *testing.T) {
 	crawlResults := map[string]*crawl.CrawledPage{
 		key(1): {ID: 1, Host: host, Reused: true, OutgoingLinks: []store.PageRef{ref(2), ref(3), ref(2)}},
 		key(2): {ID: 2, Host: host, Deleted: true, OutgoingLinks: []store.PageRef{ref(4)}},
-		key(3): {ID: 3, Host: host, OutgoingLinks: []store.PageRef{ref(2), ref(4)}},
+		key(3): {ID: 3, Host: host, OutgoingLinks: []store.PageRef{ref(2), ref(4)}, ContentLinks: []store.PageRef{ref(2), ref(4)}},
 		key(4): {ID: 4, Host: host},
 	}
 
@@ -751,6 +751,9 @@ func TestPruneDeletedOutgoingLinksFiltersEverySurvivingPage(t *testing.T) {
 	}
 	if got := crawlResults[key(3)].OutgoingLinks; len(got) != 1 || got[0].ID != 4 {
 		t.Fatalf("unexpected rerendered-page outgoing links: %#v", got)
+	}
+	if got := crawlResults[key(3)].ContentLinks; len(got) != 1 || got[0].ID != 4 {
+		t.Fatalf("unexpected rerendered-page content links: %#v", got)
 	}
 	if got := crawlResults[key(2)].OutgoingLinks; len(got) != 1 || got[0].ID != 4 {
 		t.Fatalf("expected deleted page payload to remain untouched, got %#v", got)
@@ -793,6 +796,42 @@ func TestProcessTraversalResultsPersistsPrunedOutgoingLinks(t *testing.T) {
 	}
 	if _, ok := w.GetPages()["2"]; ok {
 		t.Fatal("expected deleted page metadata not to be written")
+	}
+}
+
+func TestProcessTraversalResultsPersistsReusedContentLinks(t *testing.T) {
+	outDir := t.TempDir()
+	w, err := store.NewWriter(outDir)
+	if err != nil {
+		t.Fatalf("NewWriter returned error: %v", err)
+	}
+	legacy := store.PageRecord{ID: "1", Title: "Legacy", LocalPath: "legacy_1.md", OutgoingLinks: []string{"2"}}
+	current := store.PageRecord{ID: "3", Title: "Current", LocalPath: "current_3.md", OutgoingLinks: []string{"2", "4"}, ContentLinks: []string{"2", "4"}}
+	previousPages := map[string]store.PageRecord{"1": legacy, "3": current}
+	rc := &runContext{
+		mode:          "updates",
+		dryRun:        true,
+		cfg:           &config.Config{Output: config.OutputConfig{Dir: outDir}},
+		writer:        w,
+		previousPages: previousPages,
+		crawlResults: map[string]*crawl.CrawledPage{
+			"1": {ID: 1, Title: "Legacy", Reused: true, OutgoingLinks: []store.PageRef{{ID: 2}}},
+			"2": {ID: 2, Title: "Deleted", Deleted: true},
+			"3": {ID: 3, Title: "Current", Reused: true, OutgoingLinks: []store.PageRef{{ID: 2}, {ID: 4}}, ContentLinks: []store.PageRef{{ID: 2}, {ID: 4}}},
+			"4": {ID: 4, Title: "Target", OutgoingLinks: []store.PageRef{}},
+		},
+		oldManagedArtifacts: managedArtifactSet(previousPages),
+	}
+	metrics := &runMetrics{}
+
+	if err := processTraversalResults(context.Background(), rc, metrics); err != nil {
+		t.Fatalf("processTraversalResults returned error: %v", err)
+	}
+	if got := w.GetPages()["1"].ContentLinks; got != nil {
+		t.Fatalf("expected legacy record to keep nil content links, got %#v", got)
+	}
+	if got := w.GetPages()["3"].ContentLinks; len(got) != 1 || !strings.HasSuffix(got[0], "4") {
+		t.Fatalf("expected deleted content link pruned, got %#v", got)
 	}
 }
 

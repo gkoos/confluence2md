@@ -2,9 +2,11 @@ package crawl
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,179 @@ func newTestClientSet(c *confluence.Client) *confluence.ClientSet {
 	cs := confluence.NewClientSet()
 	cs.Add(c)
 	return cs
+}
+
+// newChildrenTestSession starts a test server for mux and returns a session
+// with follow_children enabled, together with the client's host.
+func newChildrenTestSession(t *testing.T, mux *http.ServeMux, maxDepth int) (*CrawlSession, string) {
+	t.Helper()
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	cfg := &config.Config{
+		Confluence: config.ConfluenceConfig{Username: "user", Token: "token"},
+		Crawl: config.CrawlConfig{
+			Seeds:          []string{server.URL + "/wiki/spaces/S/pages/1"},
+			MaxDepth:       maxDepth,
+			Concurrency:    1,
+			RateLimitRPM:   60000,
+			QueueSize:      10,
+			FollowChildren: true,
+		},
+		Retry: config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1},
+	}
+	client, err := confluence.NewClient(cfg.SiteURL(), cfg.SiteURL(), "user", "token", cfg.Retry, cfg.Crawl.RateLimitRPM, cfg.Crawl.Concurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewCrawlSession(newTestClientSet(client), cfg, ""), client.Host()
+}
+
+func writeTestPage(w http.ResponseWriter, id, version int) {
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"id": fmt.Sprint(id), "title": fmt.Sprintf("Page %d", id), "version": map[string]interface{}{"number": version},
+		"body": map[string]interface{}{"atlas_doc_format": map[string]interface{}{"value": `{"version":1,"type":"doc","content":[]}`}},
+	})
+}
+
+func writeEmptyResults(w http.ResponseWriter, r *http.Request) {
+	_, _ = w.Write([]byte(`{"results":[],"_links":{}}`))
+}
+
+func refIDs(refs []store.PageRef) []int64 {
+	ids := make([]int64, 0, len(refs))
+	for _, ref := range refs {
+		ids = append(ids, ref.ID)
+	}
+	return ids
+}
+
+func TestFullCrawlFollowsPagesInsideFolders(t *testing.T) {
+	mux := http.NewServeMux()
+	for _, id := range []int{1, 2, 3} {
+		mux.HandleFunc(fmt.Sprintf("/wiki/api/v2/pages/%d", id), func(w http.ResponseWriter, r *http.Request) {
+			writeTestPage(w, id, 1)
+		})
+		mux.HandleFunc(fmt.Sprintf("/wiki/api/v2/pages/%d/footer-comments", id), writeEmptyResults)
+		mux.HandleFunc(fmt.Sprintf("/wiki/api/v2/pages/%d/direct-children", id), func(w http.ResponseWriter, r *http.Request) {
+			switch id {
+			case 1:
+				_, _ = w.Write([]byte(`{"results":[{"id":"8","type":"folder"}],"_links":{}}`))
+			case 2:
+				_, _ = w.Write([]byte(`{"results":[{"id":"3","type":"page"}],"_links":{}}`))
+			default:
+				writeEmptyResults(w, r)
+			}
+		})
+	}
+	mux.HandleFunc("/wiki/api/v2/folders/8/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"id":"2","type":"page"}],"_links":{}}`))
+	})
+	cs, host := newChildrenTestSession(t, mux, 2)
+
+	results, err := cs.Run(context.Background(), []store.PageRef{{Host: host, ID: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, p2, p3 := results[store.PageKey(host, 1)], results[store.PageKey(host, 2)], results[store.PageKey(host, 3)]
+	if len(results) != 3 || p1 == nil || p2 == nil || p3 == nil || p2.Depth != 1 || p3.Depth != 2 {
+		t.Fatalf("expected all three pages at page depths 0, 1 and 2, got %+v", results)
+	}
+}
+
+func TestUpdatesRefreshChildrenOfUnchangedPage(t *testing.T) {
+	failed := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wiki/api/v2/pages/1", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"1","title":"Parent","version":{"number":1}}`))
+	})
+	mux.HandleFunc("/wiki/api/v2/pages/1/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		if failed {
+			http.Error(w, "unavailable", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"id":"8","type":"folder"}],"_links":{}}`))
+	})
+	mux.HandleFunc("/wiki/api/v2/folders/8/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"id":"4","type":"page"}],"_links":{}}`))
+	})
+	cs, host := newChildrenTestSession(t, mux, 3)
+	cs.EnableUpdatesMode(map[string]store.PageRecord{
+		store.PageKey(host, 1): {Title: "Parent", Version: 1, ContentLinks: []string{"2"}, OutgoingLinks: []string{"2", "3"}},
+	})
+
+	result := cs.processUpdatesNode(context.Background(), host, 1, 0)
+	if result.FetchError != "" || !result.Page.Reused || !reflect.DeepEqual(refIDs(result.Page.OutgoingLinks), []int64{2, 4}) {
+		t.Fatalf("expected new child and content link, without removed child: %+v", result.Page)
+	}
+	if !reflect.DeepEqual(refIDs(result.Page.ContentLinks), []int64{2}) {
+		t.Fatalf("expected content links kept, got %v", result.Page.ContentLinks)
+	}
+	failed = true
+	result = cs.processUpdatesNode(context.Background(), host, 1, 0)
+	if !reflect.DeepEqual(refIDs(result.Page.OutgoingLinks), []int64{2, 3}) {
+		t.Fatalf("expected old links preserved on child fetch failure, got %v", result.Page.OutgoingLinks)
+	}
+}
+
+func TestUpdatesMigrateLegacyMetadataAndDiscoverFolderChildren(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wiki/api/v2/pages/1", func(w http.ResponseWriter, r *http.Request) {
+		writeTestPage(w, 1, 1)
+	})
+	mux.HandleFunc("/wiki/api/v2/pages/1/footer-comments", writeEmptyResults)
+	mux.HandleFunc("/wiki/api/v2/pages/1/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"id":"8","type":"folder"}],"_links":{}}`))
+	})
+	mux.HandleFunc("/wiki/api/v2/folders/8/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"results":[{"id":"4","type":"page"}],"_links":{}}`))
+	})
+	cs, host := newChildrenTestSession(t, mux, 3)
+	cs.EnableUpdatesMode(map[string]store.PageRecord{store.PageKey(host, 1): {Title: "Page 1", Version: 1}})
+
+	result := cs.processUpdatesNode(context.Background(), host, 1, 0)
+	if result.FetchError != "" || result.Page.Reused || !reflect.DeepEqual(refIDs(result.Page.OutgoingLinks), []int64{4}) || result.Page.ContentLinks == nil {
+		t.Fatalf("expected full migration with discovered child: %+v", result.Page)
+	}
+}
+
+func TestUpdatesChildFetchFailureOnChangedPageKeepsOnlyOldChildren(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/wiki/api/v2/pages/1", func(w http.ResponseWriter, r *http.Request) {
+		writeTestPage(w, 1, 2)
+	})
+	mux.HandleFunc("/wiki/api/v2/pages/1/footer-comments", writeEmptyResults)
+	mux.HandleFunc("/wiki/api/v2/pages/1/direct-children", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusForbidden)
+	})
+	cs, host := newChildrenTestSession(t, mux, 3)
+	cs.EnableUpdatesMode(map[string]store.PageRecord{
+		store.PageKey(host, 1): {Title: "Page 1", Version: 1, ContentLinks: []string{"7"}, OutgoingLinks: []string{"7", "3"}},
+	})
+
+	result := cs.processUpdatesNode(context.Background(), host, 1, 0)
+	if result.FetchError != "" || result.Page.Reused || !reflect.DeepEqual(refIDs(result.Page.OutgoingLinks), []int64{3}) {
+		t.Fatalf("expected removed content link dropped and old child kept, got %+v", result.Page)
+	}
+}
+
+func TestPreviousChildRefs(t *testing.T) {
+	tests := []struct {
+		name   string
+		record store.PageRecord
+		want   []int64
+	}{
+		{"separates content links", store.PageRecord{ContentLinks: []string{"7", "8"}, OutgoingLinks: []string{"7", "3", "8", "4"}}, []int64{3, 4}},
+		{"matches host-qualified keys", store.PageRecord{ContentLinks: []string{testHost + "/7"}, OutgoingLinks: []string{"7", "3"}}, []int64{3}},
+		{"empty content links", store.PageRecord{ContentLinks: []string{}, OutgoingLinks: []string{"3"}}, []int64{3}},
+		{"legacy metadata", store.PageRecord{OutgoingLinks: []string{"7", "3"}}, []int64{7, 3}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := refIDs(previousChildRefs(tt.record, testHost)); !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
 }
 
 func TestSetNodeHandlerRejectsNil(t *testing.T) {

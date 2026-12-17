@@ -364,37 +364,89 @@ func (c *Client) SearchPagesByCQL(ctx context.Context, cql string) ([]int64, err
 	return ids, nil
 }
 
-// GetPageChildIDs fetches all direct child page IDs for a given page, following pagination.
+// childContainerKinds maps content tree types that can hold child pages to
+// their v2 API path segment.
+var childContainerKinds = map[string]string{
+	"folder":     "folders",
+	"whiteboard": "whiteboards",
+	"database":   "databases",
+	"embed":      "embeds",
+}
+
+// GetPageChildIDs returns child pages, traversing any intervening folders,
+// whiteboards, databases and embeds.
 func (c *Client) GetPageChildIDs(ctx context.Context, pageID int64) ([]int64, error) {
 	var ids []int64
-	cursor := ""
-	const limit = 100
-
-	for {
-		chunk, _, err := c.api.Page.GetsByParent(ctx, int(pageID), cursor, limit)
-		if err != nil {
-			return nil, fmt.Errorf("fetch children of page %d: %w", pageID, err)
-		}
-		if chunk == nil {
-			break
-		}
-		for _, child := range chunk.Results {
-			id, err := strconv.ParseInt(child.ID, 10, 64)
-			if err == nil && id > 0 {
-				ids = append(ids, id)
+	type container struct {
+		kind string
+		id   int64
+	}
+	pending := []container{{kind: "pages", id: pageID}}
+	seenContainers := make(map[container]bool)
+	seenPages := make(map[int64]bool)
+	for len(pending) > 0 {
+		parent := pending[0]
+		pending = pending[1:]
+		cursor := ""
+		seenCursors := make(map[string]bool)
+		for {
+			params := url.Values{"limit": {"100"}}
+			if cursor != "" {
+				params.Set("cursor", cursor)
 			}
-		}
-		if chunk.Links == nil || chunk.Links.Next == "" {
-			break
-		}
-		// Extract cursor from the next link query string
-		if u, err := url.Parse(chunk.Links.Next); err == nil {
-			cursor = u.Query().Get("cursor")
-		}
-		if cursor == "" {
-			break
+			// The endpoint is always rebuilt from c.apiBaseURL; only the cursor
+			// is taken from _links.next, so credentials stay on the API host.
+			endpoint := fmt.Sprintf("%s/wiki/api/v2/%s/%d/direct-children?%s", c.apiBaseURL, parent.kind, parent.id, params.Encode())
+			req, err := c.newAuthedRequest(ctx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, fmt.Errorf("build children request: %w", err)
+			}
+			req.Header.Set("Accept", "application/json")
+			var result struct {
+				Results []struct {
+					ID   string `json:"id"`
+					Type string `json:"type"`
+				} `json:"results"`
+				Links struct {
+					Next string `json:"next"`
+				} `json:"_links"`
+			}
+			if err := c.doJSONRequest(req, &result); err != nil {
+				return nil, fmt.Errorf("fetch children of %s %d: %w", parent.kind, parent.id, err)
+			}
+			for _, child := range result.Results {
+				id, err := strconv.ParseInt(child.ID, 10, 64)
+				if err != nil || id <= 0 {
+					continue
+				}
+				if child.Type == "page" {
+					if !seenPages[id] {
+						seenPages[id] = true
+						ids = append(ids, id)
+					}
+					continue
+				}
+				kind, ok := childContainerKinds[child.Type]
+				if !ok {
+					fmt.Printf("Warning: skipping child %d of %s %d: unsupported content type %q\n", id, parent.kind, parent.id, child.Type)
+					continue
+				}
+				key := container{kind: kind, id: id}
+				if !seenContainers[key] {
+					seenContainers[key] = true
+					pending = append(pending, key)
+				}
+			}
+			if result.Links.Next == "" {
+				break
+			}
+			next, err := url.Parse(result.Links.Next)
+			if err != nil || next.Query().Get("cursor") == "" || seenCursors[next.Query().Get("cursor")] {
+				return nil, fmt.Errorf("invalid children pagination for %s %d", parent.kind, parent.id)
+			}
+			cursor = next.Query().Get("cursor")
+			seenCursors[cursor] = true
 		}
 	}
-
 	return ids, nil
 }
