@@ -171,7 +171,7 @@ func TestValidate_AcceptsPositiveConcurrencyAndRateLimit(t *testing.T) {
 			QueueSize:    10000,
 		},
 		Output:        OutputConfig{Dir: "./output"},
-		PostCrawlHook: PostCrawlHookConfig{Command: []string{"./scripts/reindex.sh", "--db", "./output/confluence2md-index.db"}},
+		PostCrawlHook: PostCrawlHookConfig{Command: []string{"./scripts/reindex.sh", "--db", "./output/eris.db"}},
 		Retry: RetryConfig{
 			MaxAttempts:      3,
 			InitialBackoffMS: 1000,
