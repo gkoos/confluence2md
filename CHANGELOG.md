@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1](https://github.com/gkoos/confluence2md/compare/v1.7.0...v1.7.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **crawl:** enqueue seed pages without holding the session lock ([#130](https://github.com/gkoos/confluence2md/issues/130)) ([2a953f1](https://github.com/gkoos/confluence2md/commit/2a953f145827ee1b84dc0d74408dc7f84dee487c))
+* **crawl:** follow child pages through folders and other containers ([#132](https://github.com/gkoos/confluence2md/issues/132)) ([4b2cc2b](https://github.com/gkoos/confluence2md/commit/4b2cc2b9cc7a3b0478f4c90544fda3751fb49fad)), closes [#131](https://github.com/gkoos/confluence2md/issues/131)
+
 ## [1.7.0](https://github.com/gkoos/confluence2md/compare/v1.6.2...v1.7.0) (2026-11-27)
 
 
