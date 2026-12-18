@@ -137,6 +137,8 @@ crawl:
     - https://your-org.atlassian.net/wiki/spaces/SPACE/pages/123456/Page+Title
   # Maximum link-follow depth from each seed (0 = seed pages only)
   max_depth: 3
+  # Follow child pages, including pages in folders (folders do not count towards depth)
+  follow_children: false
   # Maximum concurrent API requests
   concurrency: 5
   # Target HTTP requests per minute across all Confluence API calls
@@ -332,6 +334,8 @@ For dry-run mode, the summary indicates:
 - Checkpoint advancement is suppressed
 
 Note: current output commit behavior is direct-write (non-transactional).
+
+Note: with `follow_children: true`, the first updates run over metadata written by version 1.7.0 or earlier re-processes every page in full. That metadata does not record which links came from page content and which came from child pages, so no page can be reused. Expect that run to take as long as a full crawl and to make as many API calls. Later updates runs reuse clean pages as usual.
 
 ## How It Works
 
