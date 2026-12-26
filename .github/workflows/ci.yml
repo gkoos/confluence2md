@@ -7,8 +7,8 @@ on:
     branches: [main]
   schedule:
     # govulncheck reads a live vulnerability database, so a green main can go
-    # stale without any commit. Re-check weekly (go.mod tracks the latest 1.26
-    # patch, so a Go security release is picked up by Setup Go automatically).
+    # stale without any commit. Re-check weekly with the latest Go 1.26 patch,
+    # so a Go security release is picked up without a commit.
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
@@ -28,9 +28,18 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
+        if: github.event_name != 'schedule'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: Setup Go (latest 1.26 patch for the weekly scan)
+        if: github.event_name == 'schedule'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26.x'
           check-latest: true
           cache: true
 

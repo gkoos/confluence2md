@@ -55,8 +55,8 @@
     "filesUpdated": 0,
     "attachmentsDownloaded": 0,
     "attachmentsReused": 1,
-    "pagesWithComments": 0,
-    "totalCommentsFetched": 0,
+    "pagesWithComments": 1,
+    "totalCommentsFetched": 2,
     "commentFetchFailures": 1
   },
   "checkpointAdvanced": false

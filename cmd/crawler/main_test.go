@@ -118,7 +118,7 @@ func TestPruneMetadataToCrawledSet_RemovesUnreachableRecords(t *testing.T) {
 		keptKey: {ID: 1, Host: host},
 	}
 
-	pruneMetadataToCrawledSet(pages, results)
+	pruneMetadataToCrawledSet(pages, results, false)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page after prune, got %d", len(pages))
@@ -131,6 +131,36 @@ func TestPruneMetadataToCrawledSet_RemovesUnreachableRecords(t *testing.T) {
 	}
 	if _, ok := pages[samePageIDOtherHostKey]; ok {
 		t.Fatalf("expected page %q (same numeric ID, different host) to be removed", samePageIDOtherHostKey)
+	}
+}
+
+func TestPruneMetadataToCrawledSet_KeepsUnreachablePagesWhenDiscoveryIsIncomplete(t *testing.T) {
+	const host = "company1.atlassian.net"
+
+	keptKey := store.PageKey(host, 1)
+	unreachableKey := store.PageKey(host, 2)
+	deletedKey := store.PageKey(host, 3)
+
+	pages := map[string]store.PageRecord{
+		keptKey:        {ID: keptKey, Host: host},
+		unreachableKey: {ID: unreachableKey, Host: host},
+		deletedKey:     {ID: deletedKey, Host: host},
+	}
+	results := map[string]*crawl.CrawledPage{
+		keptKey:    {ID: 1, Host: host},
+		deletedKey: {ID: 3, Host: host, Deleted: true},
+	}
+
+	pruneMetadataToCrawledSet(pages, results, true)
+
+	if len(pages) != 2 {
+		t.Fatalf("expected 2 pages after prune, got %d", len(pages))
+	}
+	if _, ok := pages[unreachableKey]; !ok {
+		t.Fatalf("expected unreached page %q to be kept while discovery is incomplete", unreachableKey)
+	}
+	if _, ok := pages[deletedKey]; ok {
+		t.Fatalf("expected confirmed deletion %q to be removed anyway", deletedKey)
 	}
 }
 

@@ -128,21 +128,36 @@ type artifactReconcileStats struct {
 	Deleted int
 }
 
-func pruneMetadataToCrawledSet(pages map[string]store.PageRecord, crawlResults map[string]*crawl.CrawledPage) {
+// pruneMetadataToCrawledSet drops metadata for pages the crawl did not reach. When discovery
+// was incomplete, only confirmed deletions are dropped: an unreached page may still be
+// reachable through the discovery step that failed.
+func pruneMetadataToCrawledSet(pages map[string]store.PageRecord, crawlResults map[string]*crawl.CrawledPage, keepUnreachable bool) {
 	if len(pages) == 0 {
 		return
 	}
 	reachable := make(map[string]struct{}, len(crawlResults))
+	deleted := make(map[string]struct{})
 	for _, crawledPage := range crawlResults {
-		if crawledPage == nil || crawledPage.Deleted {
+		if crawledPage == nil {
 			continue
 		}
-		reachable[store.PageKey(crawledPage.Host, crawledPage.ID)] = struct{}{}
+		key := store.PageKey(crawledPage.Host, crawledPage.ID)
+		if crawledPage.Deleted {
+			deleted[key] = struct{}{}
+			continue
+		}
+		reachable[key] = struct{}{}
 	}
 	for pageID := range pages {
-		if _, ok := reachable[pageID]; !ok {
-			delete(pages, pageID)
+		if _, ok := reachable[pageID]; ok {
+			continue
 		}
+		if keepUnreachable {
+			if _, gone := deleted[pageID]; !gone {
+				continue
+			}
+		}
+		delete(pages, pageID)
 	}
 }
 

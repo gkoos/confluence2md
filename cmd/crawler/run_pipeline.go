@@ -145,6 +145,14 @@ func executeTraversal(ctx context.Context, rc *runContext) error {
 	}
 	rc.crawlResults = crawlResults
 
+	if rc.crawler.Incomplete() {
+		fmt.Printf("\nWARN: discovery is incomplete; pages not reached in this run are kept\n")
+		for _, reason := range rc.crawler.IncompleteReasons() {
+			fmt.Printf("  - %s\n", reason)
+		}
+		events.Emit("warning", map[string]any{"message": "crawl discovery is incomplete", "reasons": rc.crawler.IncompleteReasons()})
+	}
+
 	if rc.dryRun {
 		fmt.Printf("\nProcessing %d crawled pages (dry-run, no writes)...\n", len(crawlResults))
 	} else {
@@ -253,6 +261,16 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 		record.ContentLinks = pageRefsToStringIDs(crawledPage.ContentLinks)
 	}
 	record.IncomingLinks = []string{}
+	record.CommentCount = crawledPage.CommentCount
+	record.CommentsFetchError = crawledPage.CommentFetchError
+	if crawledPage.CommentFetchError != "" {
+		logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.CommentFetchError)
+		metrics.commentFetchFailures++
+	}
+	if crawledPage.CommentCount > 0 {
+		metrics.pagesWithComments++
+		metrics.totalCommentsFetched += crawledPage.CommentCount
+	}
 	if strings.TrimSpace(crawledPage.AttachmentSignature) != "" {
 		record.AttachmentSignature = crawledPage.AttachmentSignature
 	}
@@ -464,7 +482,7 @@ func logPageAttachmentWarning(host string, pageID int64, err error) {
 func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error) {
 	if rc.dryRun {
 		pagesPreview := snapshotPageRecords(rc.writer.GetPages())
-		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults)
+		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults, rc.crawler.Incomplete())
 		rebuildIncomingLinks(pagesPreview)
 
 		reconcileStats, err := reconcileManagedArtifacts(rc.cfg.Output.Dir, rc.previousPages, pagesPreview, true)
@@ -478,7 +496,7 @@ func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error
 		}, nil
 	}
 
-	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults)
+	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults, rc.crawler.Incomplete())
 
 	rewriteStats, err := finalizeTraversalOutput(rc.cfg.Output.Dir, rc.writer)
 	if err != nil {
@@ -559,7 +577,6 @@ func printRunSummary(rc *runContext, metrics *runMetrics, finalizeResult *runFin
 	fmt.Printf("Pages detected as deleted: %d\n", metrics.deletedCount)
 	fmt.Printf("Internal crawl links discovered (edge count): %d\n", stats.TotalLinks)
 	fmt.Printf("Unique internal target pages linked: %d\n", stats.UniqueInternalTargets)
-	fmt.Printf("External links skipped (host filter): %d\n", stats.ExternalLinksSkipped)
 	if rc.dryRun {
 		fmt.Printf("Link rewrite pass: skipped (dry-run)\n")
 	} else {
