@@ -35,9 +35,11 @@ type CrawledPage struct {
 	BodyLinks            []store.PageRef // links from the page body only
 	MacroLinks           []store.PageRef // macro targets the page was last rendered with
 	LinkHosts            []string        // hosts the body links were extracted for
-	MacroCQLs            []string        // contentbylabel queries of the body
-	ChildrenMacro        bool            // the body lists its child pages
-	CommentsFingerprint  string          // digest of the rendered comments
+	MacroResults         map[string][]int64
+	MacroFingerprint     string
+	MacroCQLs            []string // contentbylabel queries of the body
+	ChildrenMacro        bool     // the body lists its child pages
+	CommentsFingerprint  string   // digest of the rendered comments
 	ExternalLinksSkipped int
 	Version              int
 	SourceURL            string
@@ -233,7 +235,6 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 
 	commentWarning := warningWithPrefix(page, "comments fetch failed")
 	commentOK := commentWarning == ""
-	macroOK := warningWithPrefix(page, "contentbylabel query failed") == ""
 	childOK := warningWithPrefix(page, "child page fetch failed") == ""
 
 	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
@@ -242,12 +243,9 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 	previousMacro := parseOutgoingLinkRefs(previous.MacroLinks, page.Host)
 
 	commentEdges := differenceRefs(differenceRefs(previousContent, body), previousMacro)
-	macroEdges := previousMacro
-	macroChanged := false
-	if macroOK {
-		macroEdges = withoutDeletedPages(fromSharedRefs(page.Links.Macro), res)
-		macroChanged = !sameRefSet(macroEdges, previousMacro)
-	}
+	macros := cs.resolveMacros(ctx, res, page, previous)
+	macroEdges := macros.refs
+	macroChanged := macros.fingerprint != previous.MacroFingerprint
 	if commentOK {
 		commentEdges = fromSharedRefs(page.Links.Comments)
 	}
@@ -268,7 +266,7 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 	commentsChanged := commentOK && (fingerprint != previous.CommentsFingerprint || previous.CommentsFetchError != "")
 	if commentsChanged || macroChanged {
 		// The comments or a dynamic macro result changed since the page was last rendered.
-		return cs.rerenderPage(ctx, res, page, previous, body, content, outgoing, macroEdges, commentOK)
+		return cs.rerenderPage(ctx, page, previous, body, children, macros, commentOK)
 	}
 
 	reused := &CrawledPage{
@@ -280,7 +278,9 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
 		BodyLinks:           body,
-		MacroLinks:          macroEdges,
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
 		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
@@ -331,7 +331,7 @@ func (cs *CrawlSession) reusedChildren(previous store.PageRecord, previousConten
 // rerender: the real run fetches the body and renders it, the dry run reports the same
 // classification without writing. Comments the crawl could not refresh are fetched here, and a
 // failure keeps the previous artifact for the next attempt.
-func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord, body, content, outgoing, macroEdges []store.PageRef, commentOK bool) *CrawledPage {
+func (cs *CrawlSession) rerenderPage(ctx context.Context, page *confluence.Page, previous store.PageRecord, body, children []store.PageRef, macros macroRender, commentOK bool) *CrawledPage {
 	rendered := &CrawledPage{
 		ID:                  page.ID,
 		Host:                page.Host,
@@ -339,10 +339,10 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
 		BodyLinks:           body,
-		MacroLinks:          macroEdges,
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
 		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
-		OutgoingLinks:       outgoing,
-		ContentLinks:        content,
 		MacroCQLs:           page.MacroCQLs,
 		ChildrenMacro:       page.ChildrenMacro,
 		Version:             previous.Version,
@@ -381,6 +381,7 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		}
 		comments = fetchedComments
 	}
+	rendered.setCommentLinks(comments, children)
 	rendered.Comments = comments
 	rendered.CommentCount = len(comments)
 	rendered.CommentsFingerprint = commentsFingerprint(comments)
@@ -426,12 +427,15 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		markdown = fmt.Sprintf("# %s\n\n%s", previous.Title, markdown)
 	}
 	rendered.Markdown = markdown
-	cs.appendRelatedPages(ctx, res, rendered, page, toSharedRefs(macroEdges))
+	rendered.Markdown += macros.markdown
 
 	return rendered
 }
 
 func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result, page *confluence.Page) *CrawledPage {
+	macros := cs.resolveMacros(ctx, res, page, cs.previousPages[store.PageKey(page.Host, page.ID)])
+	links := page.Links
+	links.Macro = toSharedRefs(macros.refs)
 	adapted := &CrawledPage{
 		ID:                  page.ID,
 		Host:                page.Host,
@@ -454,10 +458,12 @@ func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result,
 		LastModifiedByName:  page.VersionAuthorName,
 		ParentID:            page.ParentID,
 		BodyLinks:           fromSharedRefs(page.Links.Content),
-		MacroLinks:          fromSharedRefs(page.Links.Macro),
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
 		LinkHosts:           append([]string{}, page.LinkHosts...),
-		OutgoingLinks:       fromSharedRefs(page.Links.All()),
-		ContentLinks:        contentLinks(page.Links),
+		OutgoingLinks:       fromSharedRefs(links.All()),
+		ContentLinks:        contentLinks(links),
 		MacroCQLs:           page.MacroCQLs,
 		ChildrenMacro:       page.ChildrenMacro,
 		CommentsFingerprint: commentsFingerprint(page.Comments),
@@ -491,28 +497,91 @@ func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result,
 		markdown = fmt.Sprintf("# %s\n\n%s", adapted.Title, markdown)
 	}
 	adapted.Markdown = markdown
-	cs.appendRelatedPages(ctx, res, adapted, page, page.Links.Macro)
+	adapted.Markdown += macros.markdown
 
 	return adapted
 }
 
-func (cs *CrawlSession) appendRelatedPages(ctx context.Context, res *confluence.Result, adapted *CrawledPage, page *confluence.Page, macroRefs []confluence.PageRef) {
+func (p *CrawledPage) setCommentLinks(comments []confluence.CommentData, children []store.PageRef) {
+	content := append([]store.PageRef{}, p.BodyLinks...)
+	for _, comment := range comments {
+		refs, _ := confluence.ExtractPageIDsFromADFWithStats(comment.Body, p.Host, p.LinkHosts)
+		content = append(content, fromSharedRefs(refs)...)
+	}
+	p.ContentLinks = dedupRefs(append(content, p.MacroLinks...))
+	p.OutgoingLinks = dedupRefs(append(p.ContentLinks, children...))
+}
+
+type macroRender struct {
+	refs                  []store.PageRef
+	results               map[string][]int64
+	markdown, fingerprint string
+}
+
+// The connector exposes only the union. Keep separate baselines for multi-query pages.
+func queryMacros(ctx context.Context, page *confluence.Page, previous store.PageRecord, search func(context.Context, string) ([]int64, error)) (macroRender, []string) {
+	m := macroRender{}
+	if len(page.MacroCQLs) == 1 {
+		m.refs = fromSharedRefs(page.Links.Macro)
+		if warningWithPrefix(page, "contentbylabel query failed") != "" {
+			m.refs = previousQueryRefs(page.Host, page.MacroCQLs[0], previous)
+		}
+		return m, nil
+	}
+	m.results = make(map[string][]int64)
+	var failures []string
+	for _, query := range page.MacroCQLs {
+		ids, err := search(ctx, query)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("contentbylabel query on page %d of %s failed: %v", page.ID, page.Host, err))
+			ids = nil
+			for _, ref := range previousQueryRefs(page.Host, query, previous) {
+				ids = append(ids, ref.ID)
+			}
+		}
+		m.results[query] = ids
+		for _, id := range ids {
+			m.refs = append(m.refs, store.PageRef{Host: page.Host, ID: id})
+		}
+	}
+	m.refs = dedupRefs(m.refs)
+	return m, failures
+}
+
+func previousQueryRefs(host, query string, previous store.PageRecord) []store.PageRef {
+	if len(previous.MacroCQLs) == 1 && previous.MacroCQLs[0] == query {
+		return parseOutgoingLinkRefs(previous.MacroLinks, host)
+	}
+	var refs []store.PageRef
+	for _, id := range previous.MacroResults[query] {
+		refs = append(refs, store.PageRef{Host: host, ID: id})
+	}
+	return refs
+}
+
+func (cs *CrawlSession) resolveMacros(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord) macroRender {
 	if len(page.MacroCQLs) == 0 {
-		return
+		return macroRender{}
 	}
 	client := cs.clients.ForHost(page.Host)
-	if client == nil {
-		return
+	m, failures := queryMacros(ctx, page, previous, client.SearchPagesByCQL)
+	if len(failures) > 0 {
+		cs.incomplete = true
+		cs.incompleteReasons = append(cs.incompleteReasons, failures...)
 	}
-
+	m.refs = withoutDeletedPages(m.refs, res)
 	var buf strings.Builder
 	buf.WriteString("\n\n## Related pages\n\n")
+	digest := sha256.New()
 	siteBase := "https://" + page.Host
-	for _, ref := range macroRefs {
+	for _, ref := range toSharedRefs(m.refs) {
 		title := cs.macroTargetTitle(ctx, res, client, ref)
+		fmt.Fprintf(digest, "%d:%q\n", ref.ID, title)
 		fmt.Fprintf(&buf, "- [%s](%s/wiki/pages/viewpage.action?pageId=%d)\n", title, siteBase, ref.ID)
 	}
-	adapted.Markdown += buf.String()
+	m.markdown = buf.String()
+	m.fingerprint = hex.EncodeToString(digest.Sum(nil))
+	return m
 }
 
 // macroTargetTitle resolves a Related pages title from the crawl result first, then once per
@@ -662,24 +731,6 @@ func withoutDeletedPages(refs []store.PageRef, res *confluence.Result) []store.P
 	}
 
 	return out
-}
-
-// sameRefSet reports whether both slices name the same set of page references.
-func sameRefSet(a, b []store.PageRef) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	keys := make(map[string]bool, len(a))
-	for _, ref := range a {
-		keys[ref.Key()] = true
-	}
-	for _, ref := range b {
-		if !keys[ref.Key()] {
-			return false
-		}
-	}
-
-	return true
 }
 
 // commentsFingerprint is a digest of the comments as they are rendered.

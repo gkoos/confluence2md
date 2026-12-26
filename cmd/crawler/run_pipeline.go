@@ -117,7 +117,7 @@ func bootstrapRun(ctx context.Context, mode, cfgFile string, dryRun bool) (*runC
 
 	fmt.Printf("\nStarting BFS crawl: %d seed(s), max depth %d, concurrency %d, rate %d rpm\n",
 		len(rc.seeds), cfg.Crawl.MaxDepth, cfg.Crawl.Concurrency, cfg.Crawl.RateLimitRPM)
-	fmt.Printf("  [Dx] fetched/visited  page-id â€” title  (+N links, queue:M)\n\n")
+	fmt.Printf("  [Dx] fetched/visited  page-id — title  (+N links, queue:M)\n\n")
 
 	for _, seed := range cfg.Crawl.Seeds {
 		if s := extractSpaceKeyFromSeed(seed); s != "" {
@@ -295,6 +295,8 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 	record.BodyLinks = pageRefsToStringIDs(crawledPage.BodyLinks)
 	record.MacroLinks = pageRefsToStringIDs(crawledPage.MacroLinks)
 	record.LinkHosts = crawledPage.LinkHosts
+	record.MacroResults = crawledPage.MacroResults
+	record.MacroFingerprint = crawledPage.MacroFingerprint
 	record.MacroCQLs = crawledPage.MacroCQLs
 	record.ChildrenMacro = crawledPage.ChildrenMacro
 	record.CommentsFingerprint = crawledPage.CommentsFingerprint
@@ -435,6 +437,8 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		BodyLinks:           pageRefsToStringIDs(crawledPage.BodyLinks),
 		MacroLinks:          pageRefsToStringIDs(crawledPage.MacroLinks),
 		LinkHosts:           crawledPage.LinkHosts,
+		MacroResults:        crawledPage.MacroResults,
+		MacroFingerprint:    crawledPage.MacroFingerprint,
 		MacroCQLs:           crawledPage.MacroCQLs,
 		ChildrenMacro:       crawledPage.ChildrenMacro,
 		CommentsFingerprint: crawledPage.CommentsFingerprint,

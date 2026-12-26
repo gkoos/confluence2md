@@ -1,6 +1,10 @@
 package crawl
 
 import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,5 +72,44 @@ func TestCommentsFingerprint(t *testing.T) {
 	}
 	if commentsFingerprint(nil) != "" {
 		t.Fatal("no comments must mean an empty fingerprint")
+	}
+}
+
+func TestMacroRename(t *testing.T) {
+	const host = "company.atlassian.net"
+	cs := NewCrawlSession(confluence.NewClientSet(), &config.Config{}, "")
+	ref := confluence.PageRef{Host: host, ID: 7}
+	page := &confluence.Page{Host: host, MacroCQLs: []string{"label=x"}}
+	page.Links.Macro = []confluence.PageRef{ref}
+	res := &confluence.Result{Pages: map[string]*confluence.Page{ref.Key(): {Title: "Old"}}}
+	before := cs.resolveMacros(t.Context(), res, page, store.PageRecord{})
+	res.Pages[ref.Key()].Title = "New"
+	after := cs.resolveMacros(t.Context(), res, page, store.PageRecord{})
+	if before.fingerprint == after.fingerprint || !strings.Contains(after.markdown, "[New]") {
+		t.Fatal("rename must invalidate the rendered section")
+	}
+}
+
+func TestPartialMacroRefresh(t *testing.T) {
+	page := &confluence.Page{Host: "company.atlassian.net", MacroCQLs: []string{"a", "b"}}
+	prev := store.PageRecord{MacroResults: map[string][]int64{"a": {1}, "b": {2}}}
+	m, failures := queryMacros(t.Context(), page, prev, func(_ context.Context, q string) ([]int64, error) {
+		if q == "b" {
+			return nil, errors.New("offline")
+		}
+		return []int64{3}, nil
+	})
+	if len(failures) != 1 || !slices.Equal(refIDs(m.refs, page.Host), []int64{3, 2}) || !slices.Equal(m.results["b"], []int64{2}) {
+		t.Fatalf("partial refresh: %+v %v", m, failures)
+	}
+}
+
+func TestRetriedCommentLinks(t *testing.T) {
+	const host = "company.atlassian.net"
+	p := CrawledPage{Host: host, LinkHosts: []string{host}, BodyLinks: []store.PageRef{{Host: host, ID: 1}}, MacroLinks: []store.PageRef{{Host: host, ID: 3}}, ContentLinks: []store.PageRef{{Host: host, ID: 9}}}
+	comments := []confluence.CommentData{{Body: `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://company.atlassian.net/wiki/spaces/A/pages/2/Page"}}]}]}]}`}}
+	p.setCommentLinks(comments, []store.PageRef{{Host: host, ID: 4}})
+	if !slices.Equal(refIDs(p.ContentLinks, host), []int64{1, 2, 3}) || !slices.Equal(refIDs(p.OutgoingLinks, host), []int64{1, 2, 3, 4}) {
+		t.Fatalf("content=%v outgoing=%v", p.ContentLinks, p.OutgoingLinks)
 	}
 }

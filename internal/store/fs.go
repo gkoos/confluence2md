@@ -13,32 +13,34 @@ import (
 
 // PageRecord represents a single page entry in metadata.json.
 type PageRecord struct {
-	ID                  string    `json:"id"`
-	Host                string    `json:"host,omitempty"` // tenant host the page was fetched from
-	Title               string    `json:"title"`
-	LocalPath           string    `json:"local_path"`
-	Version             int       `json:"version"`
-	CrawledAt           time.Time `json:"crawled_at"`
-	CommentCount        int       `json:"comment_count,omitempty"`
-	CommentsLastFetched time.Time `json:"comments_last_fetched"`
-	CommentsFetchError  string    `json:"comments_fetch_error,omitempty"`
-	SourceURL           string    `json:"source_url"`
-	CanonicalURL        string    `json:"canonical_url"`
-	SpaceKey            string    `json:"space_key"`
-	Depth               int       `json:"depth"`
-	FetchError          string    `json:"fetch_error,omitempty"`           // non-empty if fetch/convert failed
-	OutgoingLinks       []string  `json:"outgoing_links"`                  // page IDs this page links to
-	ContentLinks        []string  `json:"content_links"`                   // links from page content, comments and macros
-	BodyLinks           []string  `json:"body_links"`                      // links from the page body only
-	MacroLinks          []string  `json:"macro_links"`                     // macro targets the page was last rendered with
-	LinkHosts           []string  `json:"link_hosts"`                      // hosts the body links were extracted for
-	MacroCQLs           []string  `json:"macro_cqls,omitempty"`            // contentbylabel queries of the body
-	ChildrenMacro       bool      `json:"children_macro,omitempty"`        // the body lists its child pages
-	CommentsFingerprint string    `json:"comments_fingerprint,omitempty"`  // digest of the rendered comments
-	IncomingLinks       []string  `json:"incoming_links"`                  // page IDs that link to this page
-	Attachments         []string  `json:"attachments,omitempty"`           // saved filenames in attachments/
-	AttachmentSignature string    `json:"attachment_signature,omitempty"`  // stable attachment metadata signature for dirty checks
-	StorageFormat       string    `json:"storage_format_sample,omitempty"` // First 500 chars for diagnostic
+	ID                  string             `json:"id"`
+	Host                string             `json:"host,omitempty"` // tenant host the page was fetched from
+	Title               string             `json:"title"`
+	LocalPath           string             `json:"local_path"`
+	Version             int                `json:"version"`
+	CrawledAt           time.Time          `json:"crawled_at"`
+	CommentCount        int                `json:"comment_count,omitempty"`
+	CommentsLastFetched time.Time          `json:"comments_last_fetched"`
+	CommentsFetchError  string             `json:"comments_fetch_error,omitempty"`
+	SourceURL           string             `json:"source_url"`
+	CanonicalURL        string             `json:"canonical_url"`
+	SpaceKey            string             `json:"space_key"`
+	Depth               int                `json:"depth"`
+	FetchError          string             `json:"fetch_error,omitempty"` // non-empty if fetch/convert failed
+	OutgoingLinks       []string           `json:"outgoing_links"`        // page IDs this page links to
+	ContentLinks        []string           `json:"content_links"`         // links from page content, comments and macros
+	BodyLinks           []string           `json:"body_links"`            // links from the page body only
+	MacroLinks          []string           `json:"macro_links"`           // macro targets the page was last rendered with
+	LinkHosts           []string           `json:"link_hosts"`            // hosts the body links were extracted for
+	MacroResults        map[string][]int64 `json:"macro_results,omitempty"`
+	MacroFingerprint    string             `json:"macro_fingerprint,omitempty"`
+	MacroCQLs           []string           `json:"macro_cqls,omitempty"`            // contentbylabel queries of the body
+	ChildrenMacro       bool               `json:"children_macro,omitempty"`        // the body lists its child pages
+	CommentsFingerprint string             `json:"comments_fingerprint,omitempty"`  // digest of the rendered comments
+	IncomingLinks       []string           `json:"incoming_links"`                  // page IDs that link to this page
+	Attachments         []string           `json:"attachments,omitempty"`           // saved filenames in attachments/
+	AttachmentSignature string             `json:"attachment_signature,omitempty"`  // stable attachment metadata signature for dirty checks
+	StorageFormat       string             `json:"storage_format_sample,omitempty"` // First 500 chars for diagnostic
 
 	// Temporal metadata
 	CreatedAt      time.Time `json:"created_at"`
