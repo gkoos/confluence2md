@@ -164,6 +164,24 @@ func TestPruneMetadataToCrawledSet_KeepsUnreachablePagesWhenDiscoveryIsIncomplet
 	}
 }
 
+func TestSortedCrawlResultsOrdersByHostThenPageID(t *testing.T) {
+	results := map[string]*crawl.CrawledPage{
+		"b.atlassian.net/2":  {ID: 2, Host: "b.atlassian.net"},
+		"a.atlassian.net/10": {ID: 10, Host: "a.atlassian.net"},
+		"a.atlassian.net/2":  {ID: 2, Host: "a.atlassian.net"},
+		"a.atlassian.net/1":  {ID: 1, Host: "a.atlassian.net"},
+	}
+
+	got := make([]string, 0, len(results))
+	for _, page := range sortedCrawlResults(results) {
+		got = append(got, store.PageKey(page.Host, page.ID))
+	}
+	want := []string{"a.atlassian.net/1", "a.atlassian.net/2", "a.atlassian.net/10", "b.atlassian.net/2"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
 func TestPruneDeletedLinksFromRetainedRecords(t *testing.T) {
 	const host = "company1.atlassian.net"
 	key := store.PageKey(host, 1)

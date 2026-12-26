@@ -241,9 +241,10 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 		fingerprint = commentsFingerprint(page.Comments)
 	}
 
-	body, content, outgoing := cs.reusedLinks(previous, page, commentOK, macroOK, childOK)
-	if commentOK && fingerprint != previous.CommentsFingerprint {
-		// The comments changed since the page was last rendered: render it again.
+	body, content, outgoing, contentChanged := cs.reusedLinks(res, previous, page, commentOK, macroOK, childOK)
+	commentsChanged := commentOK && fingerprint != previous.CommentsFingerprint
+	if commentsChanged || contentChanged {
+		// The comments or a dynamic macro result changed since the page was last rendered.
 		return cs.rerenderPage(ctx, res, page, previous, body, content, outgoing, fingerprint)
 	}
 
@@ -290,8 +291,9 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 // reusedLinks rebuilds the edges of an unchanged page from the stored body links and the
 // refreshed discovery: comment and macro links are replaced on a successful refresh and kept
 // from the previous run when their refresh failed; child links are refreshed when the crawl
-// listed them and kept otherwise.
-func (cs *CrawlSession) reusedLinks(previous store.PageRecord, page *confluence.Page, commentOK, macroOK, childOK bool) ([]store.PageRef, []store.PageRef, []store.PageRef) {
+// listed them and kept otherwise. contentChanged reports that the refreshed comment and macro
+// edges differ from the ones the page was rendered with.
+func (cs *CrawlSession) reusedLinks(res *confluence.Result, previous store.PageRecord, page *confluence.Page, commentOK, macroOK, childOK bool) ([]store.PageRef, []store.PageRef, []store.PageRef, bool) {
 	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
 	previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
 	previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
@@ -303,8 +305,13 @@ func (cs *CrawlSession) reusedLinks(previous store.PageRecord, page *confluence.
 	if macroOK {
 		edges = append(edges, fromSharedRefs(page.Links.Macro)...)
 	}
-	if !commentOK || !macroOK {
-		edges = append(edges, differenceRefs(previousContent, body)...)
+	edges = dedupRefs(edges)
+	previousEdges := differenceRefs(previousContent, body)
+	contentChanged := false
+	if commentOK && macroOK {
+		contentChanged = !sameRefSet(withoutDeletedPages(edges, res), withoutDeletedPages(previousEdges, res))
+	} else {
+		edges = dedupRefs(append(edges, previousEdges...))
 	}
 	content := dedupRefs(append(append([]store.PageRef{}, body...), edges...))
 
@@ -315,7 +322,7 @@ func (cs *CrawlSession) reusedLinks(previous store.PageRecord, page *confluence.
 
 	outgoing := dedupRefs(append(append([]store.PageRef{}, content...), children...))
 
-	return body, content, outgoing
+	return body, content, outgoing, contentChanged
 }
 
 // rerenderPage classifies an unchanged page whose comments changed as a rerender: the real run
@@ -592,6 +599,38 @@ func differenceRefs(refs, exclude []store.PageRef) []store.PageRef {
 	}
 
 	return out
+}
+
+// withoutDeletedPages drops references to pages the crawl confirmed deleted: the pipeline
+// removes them from the stored links anyway.
+func withoutDeletedPages(refs []store.PageRef, res *confluence.Result) []store.PageRef {
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		if target := res.Pages[ref.Key()]; target != nil && target.Status == confluence.PageDeleted {
+			continue
+		}
+		out = append(out, ref)
+	}
+
+	return out
+}
+
+// sameRefSet reports whether both slices name the same set of page references.
+func sameRefSet(a, b []store.PageRef) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	keys := make(map[string]bool, len(a))
+	for _, ref := range a {
+		keys[ref.Key()] = true
+	}
+	for _, ref := range b {
+		if !keys[ref.Key()] {
+			return false
+		}
+	}
+
+	return true
 }
 
 // commentsFingerprint is a digest of the comments as they are rendered.

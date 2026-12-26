@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -165,7 +166,7 @@ func processTraversalResults(ctx context.Context, rc *runContext, metrics *runMe
 	deletedPageIDs := collectDeletedPageIDs(rc.crawlResults)
 	pruneDeletedOutgoingLinks(rc.crawlResults, deletedPageIDs)
 
-	for _, crawledPage := range rc.crawlResults {
+	for _, crawledPage := range sortedCrawlResults(rc.crawlResults) {
 		// Stop before writing more pages once cancelled; the rest would only fail.
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("processing stopped: %w", err)
@@ -193,6 +194,37 @@ func processTraversalResults(ctx context.Context, rc *runContext, metrics *runMe
 	return nil
 }
 
+// sortedCrawlResults is the crawl result in a deterministic order: host, then page ID.
+func sortedCrawlResults(results map[string]*crawl.CrawledPage) []*crawl.CrawledPage {
+	keys := make([]string, 0, len(results))
+	for key := range results {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		left, right := results[keys[i]], results[keys[j]]
+		if left == nil || right == nil {
+			return keys[i] < keys[j]
+		}
+		if left.Host != right.Host {
+			return left.Host < right.Host
+		}
+		if left.ID != right.ID {
+			return left.ID < right.ID
+		}
+
+		return keys[i] < keys[j]
+	})
+
+	pages := make([]*crawl.CrawledPage, 0, len(keys))
+	for _, key := range keys {
+		if page := results[key]; page != nil {
+			pages = append(pages, page)
+		}
+	}
+
+	return pages
+}
+
 func collectDeletedPageIDs(crawlResults map[string]*crawl.CrawledPage) map[string]struct{} {
 	deletedPageIDs := make(map[string]struct{})
 	for _, crawledPage := range crawlResults {
@@ -213,6 +245,7 @@ func pruneDeletedOutgoingLinks(crawlResults map[string]*crawl.CrawledPage, delet
 		}
 		crawledPage.OutgoingLinks = withoutDeletedRefs(crawledPage.OutgoingLinks, deletedPageIDs)
 		crawledPage.ContentLinks = withoutDeletedRefs(crawledPage.ContentLinks, deletedPageIDs)
+		crawledPage.BodyLinks = withoutDeletedRefs(crawledPage.BodyLinks, deletedPageIDs)
 	}
 }
 
