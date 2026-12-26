@@ -1,0 +1,303 @@
+{
+  "space": "DOCS",
+  "seeds": [
+    "/wiki/spaces/DOCS/pages/1001/Getting+Started",
+    "/wiki/spaces/DOCS/pages/2001/Runbook"
+  ],
+  "pages": {
+    "1001": {
+      "title": "Getting Started",
+      "version": 3,
+      "authorId": "u1",
+      "versionAuthorId": "u2",
+      "createdAt": "2026-01-05T09:00:00Z",
+      "versionCreatedAt": "2026-01-06T10:30:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "heading",
+            "attrs": {"level": 2},
+            "content": [{"type": "text", "text": "Overview"}]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "Start with the "},
+              {"type": "text", "text": "install guide", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1002/Install"}}]},
+              {"type": "text", "text": "."}
+            ]
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "See also "},
+              {"type": "text", "text": "child notes", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1005/Child+Notes"}}]},
+              {"type": "text", "text": " and the "},
+              {"type": "text", "text": "vendor docs", "marks": [{"type": "link", "attrs": {"href": "https://example.com/docs"}}]},
+              {"type": "text", "text": "."}
+            ]
+          },
+          {
+            "type": "mediaSingle",
+            "attrs": {"layout": "center"},
+            "content": [
+              {"type": "media", "attrs": {"id": "11111111-1111-1111-1111-111111111111", "type": "file", "collection": "", "alt": "diagram.png"}}
+            ]
+          }
+        ]
+      }
+    },
+    "1002": {
+      "title": "Install",
+      "version": 2,
+      "authorId": "u1",
+      "versionAuthorId": "u2",
+      "createdAt": "2026-01-06T09:00:00Z",
+      "versionCreatedAt": "2026-01-06T11:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "Covers "},
+              {"type": "text", "text": "getting started", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1001/Getting+Started"}}]},
+              {"type": "text", "text": ", the "},
+              {"type": "text", "text": "shared page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1004/Shared+Page"}}]},
+              {"type": "text", "text": " and the "},
+              {"type": "text", "text": "broken page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1007/Broken+Page"}}]},
+              {"type": "text", "text": "."}
+            ]
+          }
+        ]
+      }
+    },
+    "1003": {
+      "title": "Removed Page",
+      "version": 1,
+      "status": "trashed",
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-04T09:00:00Z",
+      "versionCreatedAt": "2026-01-04T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Old page kept for history."}]}]
+      }
+    },
+    "1004": {
+      "title": "Shared Page",
+      "version": 1,
+      "authorId": "u2",
+      "versionAuthorId": "u2",
+      "createdAt": "2026-01-08T09:00:00Z",
+      "versionCreatedAt": "2026-01-08T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "Reachable from two seeds; see the "},
+              {"type": "text", "text": "runbook", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/2001/Runbook"}}]},
+              {"type": "text", "text": "."}
+            ]
+          }
+        ]
+      }
+    },
+    "1005": {
+      "title": "Child Notes",
+      "version": 1,
+      "parentId": "1002",
+      "authorId": "u2",
+      "versionAuthorId": "u2",
+      "createdAt": "2026-01-09T09:00:00Z",
+      "versionCreatedAt": "2026-01-09T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Notes that only exist on this child page."}]}]
+      }
+    },
+    "1006": {
+      "title": "Comment Target",
+      "version": 1,
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-10T09:00:00Z",
+      "versionCreatedAt": "2026-01-10T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "This page is mentioned in a comment."}]}]
+      }
+    },
+    "1007": {
+      "title": "Broken Page",
+      "version": 1,
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-11T09:00:00Z",
+      "versionCreatedAt": "2026-01-11T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "This page cannot be fetched."}]}]
+      }
+    },
+    "2001": {
+      "title": "Runbook",
+      "version": 5,
+      "authorId": "u3",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-03T09:00:00Z",
+      "versionCreatedAt": "2026-01-12T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "On-call steps: "},
+              {"type": "text", "text": "shared page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1004/Shared+Page"}}]},
+              {"type": "text", "text": " and the "},
+              {"type": "text", "text": "removed page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1003/Removed+Page"}}]},
+              {"type": "text", "text": "."}
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "updates": {
+    "pages": {
+      "1002": {
+        "title": "Install (revised)",
+        "version": 3,
+        "authorId": "u1",
+        "versionAuthorId": "u1",
+        "createdAt": "2026-01-06T09:00:00Z",
+        "versionCreatedAt": "2026-02-01T12:00:00Z",
+        "body": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {"type": "text", "text": "Revised. Covers "},
+                {"type": "text", "text": "getting started", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1001/Getting+Started"}}]},
+                {"type": "text", "text": ", the "},
+                {"type": "text", "text": "shared page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1004/Shared+Page"}}]},
+                {"type": "text", "text": ", the "},
+                {"type": "text", "text": "broken page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1007/Broken+Page"}}]},
+                {"type": "text", "text": " and the new "},
+                {"type": "text", "text": "release notes", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1009/Release+Notes"}}]},
+                {"type": "text", "text": "."}
+              ]
+            }
+          ]
+        }
+      },
+      "1009": {
+        "title": "Release Notes",
+        "version": 1,
+        "authorId": "u1",
+        "versionAuthorId": "u1",
+        "createdAt": "2026-02-01T12:00:00Z",
+        "versionCreatedAt": "2026-02-01T12:00:00Z",
+        "body": {
+          "type": "doc",
+          "version": 1,
+          "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Notes added in the update."}]}]
+        }
+      }
+    },
+    "removed": ["1006"]
+  },
+  "comments": {
+    "5001": {
+      "pageId": "1001",
+      "parentId": "",
+      "authorId": "u3",
+      "createdAt": "2026-01-07T08:15:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {"type": "text", "text": "Details live in the "},
+              {"type": "text", "text": "comment target", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/1006/Comment+Target"}}]},
+              {"type": "text", "text": "."}
+            ]
+          }
+        ]
+      }
+    },
+    "5002": {
+      "pageId": "1001",
+      "parentId": "5001",
+      "authorId": "u2",
+      "createdAt": "2026-01-07T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Thanks, added."}]}]
+      }
+    }
+  },
+  "children": {
+    "1002": ["1005"]
+  },
+  "attachments": {
+    "1001": [
+      {
+        "id": "a-diagram",
+        "pageId": "1001",
+        "title": "diagram.png",
+        "mediaType": "image/png",
+        "fileSize": 27,
+        "fileId": "11111111-1111-1111-1111-111111111111",
+        "content": "PNG-FIXTURE-DIAGRAM-BYTES\n"
+      },
+      {
+        "id": "a-big",
+        "pageId": "1001",
+        "title": "big.bin",
+        "mediaType": "application/octet-stream",
+        "fileSize": 20971520,
+        "fileId": "22222222-2222-2222-2222-222222222222",
+        "content": ""
+      }
+    ],
+    "1002": [
+      {
+        "id": "a-spec",
+        "pageId": "1002",
+        "title": "spec.pdf",
+        "mediaType": "application/pdf",
+        "fileSize": 32,
+        "fileId": "33333333-3333-3333-3333-333333333333",
+        "content": "PDF-FIXTURE-SPEC-BYTES\n"
+      }
+    ]
+  },
+  "users": {
+    "u1": "Ada Lovelace",
+    "u2": "Grace Hopper",
+    "u3": "Alan Turing"
+  },
+  "failures": {
+    "full": {"page:1007": 500, "comments:1002": 500, "redirect:a-spec": 500},
+    "updates": {"page:1007": 500, "comments:1002": 500, "redirect:a-spec": 500}
+  }
+}
