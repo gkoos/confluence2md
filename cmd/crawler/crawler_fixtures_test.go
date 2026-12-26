@@ -5,6 +5,7 @@ package main
 // so the shared crawler can be compared against them.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -398,9 +399,20 @@ func (f *fixtureServer) page(w http.ResponseWriter, r *http.Request) {
 		payload["version"] = map[string]any{"number": page.Version, "createdAt": page.VersionCreatedAt, "authorId": page.VersionAuthorID}
 	}
 	if len(page.Body) > 0 {
-		payload["body"] = map[string]any{"atlas_doc_format": map[string]any{"value": string(page.Body)}}
+		payload["body"] = map[string]any{"atlas_doc_format": map[string]any{"value": compactJSON(page.Body)}}
 	}
 	writeFixtureJSON(w, http.StatusOK, payload)
+}
+
+// compactJSON flattens a raw JSON value so the fixture answers the same on every platform,
+// whatever line endings the checkout has.
+func compactJSON(raw json.RawMessage) string {
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, raw); err != nil {
+		return string(raw)
+	}
+
+	return buf.String()
 }
 
 func commentJSON(id string, comment fixtureComment) map[string]any {
@@ -408,7 +420,7 @@ func commentJSON(id string, comment fixtureComment) map[string]any {
 		"id":              id,
 		"parentCommentId": comment.ParentID,
 		"version":         map[string]any{"createdAt": comment.CreatedAt, "authorId": comment.AuthorID},
-		"body":            map[string]any{"atlas_doc_format": map[string]any{"value": string(comment.Body)}},
+		"body":            map[string]any{"atlas_doc_format": map[string]any{"value": compactJSON(comment.Body)}},
 	}
 }
 

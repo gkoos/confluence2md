@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -595,24 +594,12 @@ func differenceRefs(refs, exclude []store.PageRef) []store.PageRef {
 	return out
 }
 
-// commentsFingerprint is a stable digest of the rendered comment content.
+// commentsFingerprint is a digest of the comments as they are rendered.
 func commentsFingerprint(comments []confluence.CommentData) string {
 	if len(comments) == 0 {
 		return ""
 	}
-	entries := make([]string, 0, len(comments))
-	for _, comment := range comments {
-		entries = append(entries, strings.Join([]string{
-			comment.ID,
-			comment.ParentID,
-			comment.AuthorID,
-			comment.Author,
-			comment.CreatedAt.UTC().Format(time.RFC3339Nano),
-			comment.Body,
-		}, "\x00"))
-	}
-	sort.Strings(entries)
-	sum := sha256.Sum256([]byte(strings.Join(entries, "\x01")))
+	sum := sha256.Sum256([]byte(convert.CommentsToMarkdown(comments)))
 
 	return hex.EncodeToString(sum[:])
 }
