@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/store"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestClearDirectoryContents_RejectsUnsafePath(t *testing.T) {
@@ -161,6 +161,35 @@ func TestPruneMetadataToCrawledSet_KeepsUnreachablePagesWhenDiscoveryIsIncomplet
 	}
 	if _, ok := pages[deletedKey]; ok {
 		t.Fatalf("expected confirmed deletion %q to be removed anyway", deletedKey)
+	}
+}
+
+func TestPruneDeletedLinksFromRetainedRecords(t *testing.T) {
+	const host = "company1.atlassian.net"
+	key := store.PageKey(host, 1)
+	deleted := store.PageKey(host, 2)
+
+	outgoing := []string{key, deleted}
+	pages := map[string]store.PageRecord{
+		key: {
+			ID:            key,
+			Host:          host,
+			OutgoingLinks: outgoing,
+			ContentLinks:  outgoing,
+			BodyLinks:     outgoing,
+		},
+	}
+
+	pruneDeletedLinksFromRetainedRecords(pages, map[string]struct{}{deleted: {}})
+
+	record := pages[key]
+	for name, ids := range map[string][]string{"outgoing": record.OutgoingLinks, "content": record.ContentLinks, "body": record.BodyLinks} {
+		if len(ids) != 1 || ids[0] != key {
+			t.Fatalf("%s links = %v, want only the kept page", name, ids)
+		}
+	}
+	if len(outgoing) != 2 {
+		t.Fatal("the shared slice must not be mutated")
 	}
 }
 

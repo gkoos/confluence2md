@@ -93,9 +93,12 @@ func run(cmd *cobra.Command, args []string) error {
 
 	elapsed := time.Since(startTime)
 	printRunSummary(rc, metrics, finalizeResult, elapsed)
-	if metrics.errorCount > 0 {
+	if metrics.errorCount > 0 || rc.crawler.Incomplete() {
 		// The hook is documented to follow a successful crawl only.
-		return partialCrawlError(metrics.errorCount)
+		if metrics.errorCount > 0 {
+			return partialCrawlError(metrics.errorCount)
+		}
+		return incompleteCrawlError()
 	}
 	runPostCrawlHook(rc)
 	return nil

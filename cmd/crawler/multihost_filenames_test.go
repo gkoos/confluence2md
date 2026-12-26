@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestPreviewPageAttachments_MatchesDownloadNamingForQualifiedKey(t *testing.T) {

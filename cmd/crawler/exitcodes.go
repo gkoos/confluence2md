@@ -12,7 +12,7 @@ const (
 	exitFailure     = 1 // any failure not covered below
 	exitConfig      = 2 // configuration or flags rejected before any request was made
 	exitAuth        = 3 // Confluence rejected the credentials or the token lacks permission
-	exitPartial     = 4 // crawl finished but some pages failed; the checkpoint was not advanced
+	exitPartial     = 4 // crawl finished but some pages failed or discovery was incomplete; the checkpoint was not advanced
 	exitInterrupted = 5 // stopped by SIGINT/SIGTERM; the checkpoint was not advanced
 )
 
@@ -44,6 +44,10 @@ func exitCodeFor(err error) int {
 
 func partialCrawlError(failedPages int) error {
 	return withExitCode(exitPartial, fmt.Errorf("%d page(s) failed; output is incomplete and the successful-crawl checkpoint was not advanced", failedPages))
+}
+
+func incompleteCrawlError() error {
+	return withExitCode(exitPartial, fmt.Errorf("crawl discovery is incomplete; output is incomplete and the successful-crawl checkpoint was not advanced"))
 }
 
 // interruptedOr marks err as an interruption when the process received a signal,

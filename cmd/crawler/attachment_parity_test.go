@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 // TestAttachmentPreviewMatchesDownloadClassification pins the invariant behind the

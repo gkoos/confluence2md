@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestRewriteAttachmentLinks_RewritesByOriginalName(t *testing.T) {

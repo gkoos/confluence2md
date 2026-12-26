@@ -29,6 +29,10 @@ type PageRecord struct {
 	FetchError          string    `json:"fetch_error,omitempty"`           // non-empty if fetch/convert failed
 	OutgoingLinks       []string  `json:"outgoing_links"`                  // page IDs this page links to
 	ContentLinks        []string  `json:"content_links"`                   // links from page content, comments and macros
+	BodyLinks           []string  `json:"body_links"`                      // links from the page body only
+	MacroCQLs           []string  `json:"macro_cqls,omitempty"`            // contentbylabel queries of the body
+	ChildrenMacro       bool      `json:"children_macro,omitempty"`        // the body lists its child pages
+	CommentsFingerprint string    `json:"comments_fingerprint,omitempty"`  // digest of the rendered comments
 	IncomingLinks       []string  `json:"incoming_links"`                  // page IDs that link to this page
 	Attachments         []string  `json:"attachments,omitempty"`           // saved filenames in attachments/
 	AttachmentSignature string    `json:"attachment_signature,omitempty"`  // stable attachment metadata signature for dirty checks

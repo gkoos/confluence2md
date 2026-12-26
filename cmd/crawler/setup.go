@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 func printConfigSummary(cfg *config.Config) {

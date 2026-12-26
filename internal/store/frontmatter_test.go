@@ -8,12 +8,12 @@ import (
 
 func TestComposeMarkdownWithFrontMatter_RequiredFieldsAndSeedFlag(t *testing.T) {
 	record := PageRecord{
-		ID:           "123",
-		Title:        "Decision Records",
-		SourceURL:    "https://example/wiki/pages/viewpage.action?pageId=123",
-		CanonicalURL: "https://example/wiki/pages/viewpage.action?pageId=123",
-		SpaceKey:     "SFD",
-		CrawledAt:    time.Date(2026, 5, 23, 12, 30, 0, 0, time.FixedZone("BST", 3600)),
+		ID:            "123",
+		Title:         "Decision Records",
+		SourceURL:     "https://example/wiki/pages/viewpage.action?pageId=123",
+		CanonicalURL:  "https://example/wiki/pages/viewpage.action?pageId=123",
+		SpaceKey:      "SFD",
+		CrawledAt:     time.Date(2026, 5, 23, 12, 30, 0, 0, time.FixedZone("BST", 3600)),
 		StorageFormat: "# Decision Records\n\nBody",
 	}
 

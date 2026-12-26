@@ -2,7 +2,10 @@ package crawl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +33,10 @@ type CrawledPage struct {
 	SpaceKey             string
 	OutgoingLinks        []store.PageRef // host-scoped refs of all linked pages
 	ContentLinks         []store.PageRef // links from page content, comments and macros, without child pages
+	BodyLinks            []store.PageRef // links from the page body only
+	MacroCQLs            []string        // contentbylabel queries of the body
+	ChildrenMacro        bool            // the body lists its child pages
+	CommentsFingerprint  string          // digest of the rendered comments
 	ExternalLinksSkipped int
 	Version              int
 	SourceURL            string
@@ -223,20 +230,22 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 		return nil
 	}
 
-	content, outgoing := cs.reusedLinks(previous, page)
+	commentWarning := warningWithPrefix(page, "comments fetch failed")
+	commentOK := commentWarning == ""
+	macroOK := warningWithPrefix(page, "contentbylabel query failed") == ""
+	childOK := warningWithPrefix(page, "child page fetch failed") == ""
 
+	fingerprint := previous.CommentsFingerprint
 	commentCount := previous.CommentCount
-	commentError := ""
-	if warning := warningWithPrefix(page, "comments fetch failed"); warning != "" {
-		commentError = warning
-	} else {
+	if commentOK {
 		commentCount = len(page.Comments)
+		fingerprint = commentsFingerprint(page.Comments)
 	}
-	if commentCount != previous.CommentCount {
+
+	body, content, outgoing := cs.reusedLinks(previous, page, commentOK, macroOK, childOK)
+	if commentOK && fingerprint != previous.CommentsFingerprint {
 		// The comments changed since the page was last rendered: render it again.
-		if rendered := cs.rerenderPage(ctx, res, page, previous, content, outgoing, commentCount); rendered != nil {
-			return rendered
-		}
+		return cs.rerenderPage(ctx, res, page, previous, body, content, outgoing, fingerprint)
 	}
 
 	reused := &CrawledPage{
@@ -247,14 +256,18 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 		Reused:              true,
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
+		BodyLinks:           body,
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
 		Version:             previous.Version,
 		SourceURL:           previous.SourceURL,
 		CrawledAt:           previous.CrawledAt,
 		Depth:               page.Depth,
 		CommentCount:        commentCount,
-		CommentFetchError:   commentError,
+		CommentFetchError:   commentWarning,
+		CommentsFingerprint: fingerprint,
 		AttachmentSignature: previous.AttachmentSignature,
 		CreatedByID:         previous.CreatedByID,
 		CreatedByName:       previous.CreatedByName,
@@ -275,65 +288,58 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 	return reused
 }
 
-// reusedLinks rebuilds the edges of an unchanged page: the content links of the previous run
-// plus the links the refreshed comments and macros added, and the child pages.
-func (cs *CrawlSession) reusedLinks(previous store.PageRecord, page *confluence.Page) ([]store.PageRef, []store.PageRef) {
+// reusedLinks rebuilds the edges of an unchanged page from the stored body links and the
+// refreshed discovery: comment and macro links are replaced on a successful refresh and kept
+// from the previous run when their refresh failed; child links are refreshed when the crawl
+// listed them and kept otherwise.
+func (cs *CrawlSession) reusedLinks(previous store.PageRecord, page *confluence.Page, commentOK, macroOK, childOK bool) ([]store.PageRef, []store.PageRef, []store.PageRef) {
+	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
 	previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
 	previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
 
-	content := make([]store.PageRef, 0, len(previousContent)+len(page.Links.Comments)+len(page.Links.Macro))
-	content = append(content, previousContent...)
-	content = append(content, fromSharedRefs(page.Links.Comments)...)
-	content = append(content, fromSharedRefs(page.Links.Macro)...)
-	content = dedupRefs(content)
+	edges := make([]store.PageRef, 0)
+	if commentOK {
+		edges = append(edges, fromSharedRefs(page.Links.Comments)...)
+	}
+	if macroOK {
+		edges = append(edges, fromSharedRefs(page.Links.Macro)...)
+	}
+	if !commentOK || !macroOK {
+		edges = append(edges, differenceRefs(previousContent, body)...)
+	}
+	content := dedupRefs(append(append([]store.PageRef{}, body...), edges...))
 
 	children := previousChildRefs(previousOutgoing, previousContent)
-	if cs.config.Crawl.FollowChildren && warningWithPrefix(page, "child page fetch failed") == "" {
+	if (cs.config.Crawl.FollowChildren || previous.ChildrenMacro) && childOK {
 		children = fromSharedRefs(page.Links.Children)
 	}
 
 	outgoing := dedupRefs(append(append([]store.PageRef{}, content...), children...))
 
-	return content, outgoing
+	return body, content, outgoing
 }
 
-// rerenderPage renders an unchanged page again after its comments changed, using the comments
-// already fetched for it.
-func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord, content, outgoing []store.PageRef, commentCount int) *CrawledPage {
-	if cs.dryRun {
-		return nil
-	}
-	client := cs.clients.ForHost(page.Host)
-	if client == nil {
-		return nil
-	}
-	fetched, err := client.GetPageByID(ctx, page.ID, cs.seedSpaceKey)
-	if err != nil {
-		return nil
-	}
-	markdown, err := convert.ToMarkdown(fetched.Body.ADF.Value)
-	if err != nil {
-		return nil
-	}
-	if !hasLeadingTitleH1(markdown, previous.Title) {
-		markdown = fmt.Sprintf("# %s\n\n%s", previous.Title, markdown)
-	}
-
+// rerenderPage classifies an unchanged page whose comments changed as a rerender: the real run
+// fetches the body and renders it, the dry run reports the same classification without writing.
+func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord, body, content, outgoing []store.PageRef, fingerprint string) *CrawledPage {
 	rendered := &CrawledPage{
 		ID:                  page.ID,
 		Host:                page.Host,
 		Title:               previous.Title,
-		Markdown:            markdown,
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
+		BodyLinks:           body,
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
 		Version:             previous.Version,
 		SourceURL:           previous.SourceURL,
 		CrawledAt:           time.Now(),
 		Depth:               page.Depth,
 		Comments:            page.Comments,
-		CommentCount:        commentCount,
+		CommentCount:        len(page.Comments),
+		CommentsFingerprint: fingerprint,
 		CreatedByID:         previous.CreatedByID,
 		CreatedByName:       previous.CreatedByName,
 		LastModifiedByID:    previous.LastModifiedByID,
@@ -347,15 +353,48 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 	if !previous.LastModifiedAt.IsZero() {
 		rendered.LastModifiedAt = previous.LastModifiedAt.Format(time.RFC3339)
 	}
+
+	client := cs.clients.ForHost(page.Host)
+	if client == nil {
+		rendered.FetchError = fmt.Sprintf("no client for host %q", page.Host)
+
+		return rendered
+	}
 	if cs.config.Attachments.Download {
 		attachments, err := client.GetPageAttachments(ctx, page.ID)
 		if err != nil {
-			rendered.AttachmentFetchError = fmt.Sprintf("attachments fetch failed: %v", err)
+			if cs.dryRun {
+				rendered.AttachmentFetchError = fmt.Sprintf("attachments fetch failed: %v", err)
+			} else {
+				rendered.FetchError = fmt.Sprintf("attachments fetch failed: %v", err)
+
+				return rendered
+			}
 		} else {
 			rendered.Attachments = attachments
 			rendered.AttachmentSignature = confluence.ComputeAttachmentSignature(attachments)
 		}
 	}
+	if cs.dryRun {
+		return rendered
+	}
+
+	fetched, err := client.GetPageByID(ctx, page.ID, cs.seedSpaceKey)
+	if err != nil {
+		rendered.FetchError = fmt.Sprintf("fetch failed: %v", err)
+
+		return rendered
+	}
+	markdown, err := convert.ToMarkdown(fetched.Body.ADF.Value)
+	if err != nil {
+		rendered.FetchError = fmt.Sprintf("convert failed: %v", err)
+
+		return rendered
+	}
+	if !hasLeadingTitleH1(markdown, previous.Title) {
+		markdown = fmt.Sprintf("# %s\n\n%s", previous.Title, markdown)
+	}
+	rendered.Markdown = markdown
 	cs.appendRelatedPages(ctx, res, rendered, page)
 
 	return rendered
@@ -383,14 +422,26 @@ func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result,
 		LastModifiedByID:    page.VersionAuthorID,
 		LastModifiedByName:  page.VersionAuthorName,
 		ParentID:            page.ParentID,
+		BodyLinks:           fromSharedRefs(page.Links.Content),
 		OutgoingLinks:       fromSharedRefs(page.Links.All()),
 		ContentLinks:        contentLinks(page.Links),
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
+		CommentsFingerprint: commentsFingerprint(page.Comments),
 	}
 	if warning := warningWithPrefix(page, "comments fetch failed"); warning != "" {
 		adapted.CommentFetchError = warning
 	}
 	if warning := warningWithPrefix(page, "attachments fetch failed"); warning != "" {
 		adapted.AttachmentFetchError = warning
+	}
+	if warningWithPrefix(page, "child page fetch failed") != "" {
+		// Keep the child pages the previous run recorded when the listing failed.
+		if previous, ok := cs.previousPages[store.PageKey(page.Host, page.ID)]; ok && previous.BodyLinks != nil {
+			previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
+			previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
+			adapted.OutgoingLinks = dedupRefs(append(adapted.OutgoingLinks, previousChildRefs(previousOutgoing, previousContent)...))
+		}
 	}
 
 	if cs.dryRun {
@@ -474,9 +525,9 @@ func (cs *CrawlSession) previousForShared() map[string]confluence.Previous {
 	hosts := cs.clients.AllowedHosts()
 	out := make(map[string]confluence.Previous, len(cs.previousPages))
 	for key, record := range cs.previousPages {
-		// A record without content links cannot be reused: the shared crawler takes the
-		// page's outgoing content links from it.
-		if record.ContentLinks == nil {
+		// A record without body links cannot be reused: the shared crawler takes the page's
+		// outgoing body links from it.
+		if record.ContentLinks == nil || record.BodyLinks == nil {
 			continue
 		}
 		host := record.Host
@@ -489,7 +540,9 @@ func (cs *CrawlSession) previousForShared() map[string]confluence.Previous {
 			Title:               record.Title,
 			Version:             record.Version,
 			AttachmentSignature: record.AttachmentSignature,
-			ContentLinks:        toSharedRefs(parseOutgoingLinkRefs(record.ContentLinks, host)),
+			ContentLinks:        toSharedRefs(parseOutgoingLinkRefs(record.BodyLinks, host)),
+			MacroCQLs:           record.MacroCQLs,
+			ChildrenMacro:       record.ChildrenMacro,
 			LinkHosts:           hosts,
 		}
 	}
@@ -520,21 +573,48 @@ func statsOf(results map[string]*CrawledPage) CrawlStats {
 // previousChildRefs are the outgoing refs that were not content refs: the child pages the
 // previous run recorded.
 func previousChildRefs(outgoing, content []store.PageRef) []store.PageRef {
-	if len(outgoing) == 0 {
+	return differenceRefs(outgoing, content)
+}
+
+// differenceRefs are the refs of a that are not in b, in a order.
+func differenceRefs(refs, exclude []store.PageRef) []store.PageRef {
+	if len(refs) == 0 {
 		return nil
 	}
-	inContent := make(map[string]bool, len(content))
-	for _, ref := range content {
-		inContent[ref.Key()] = true
+	excluded := make(map[string]bool, len(exclude))
+	for _, ref := range exclude {
+		excluded[ref.Key()] = true
 	}
-	children := make([]store.PageRef, 0, len(outgoing))
-	for _, ref := range outgoing {
-		if !inContent[ref.Key()] {
-			children = append(children, ref)
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		if !excluded[ref.Key()] {
+			out = append(out, ref)
 		}
 	}
 
-	return children
+	return out
+}
+
+// commentsFingerprint is a stable digest of the rendered comment content.
+func commentsFingerprint(comments []confluence.CommentData) string {
+	if len(comments) == 0 {
+		return ""
+	}
+	entries := make([]string, 0, len(comments))
+	for _, comment := range comments {
+		entries = append(entries, strings.Join([]string{
+			comment.ID,
+			comment.ParentID,
+			comment.AuthorID,
+			comment.Author,
+			comment.CreatedAt.UTC().Format(time.RFC3339Nano),
+			comment.Body,
+		}, "\x00"))
+	}
+	sort.Strings(entries)
+	sum := sha256.Sum256([]byte(strings.Join(entries, "\x01")))
+
+	return hex.EncodeToString(sum[:])
 }
 
 func toSharedRefs(refs []store.PageRef) []confluence.PageRef {

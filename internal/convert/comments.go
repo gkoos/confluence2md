@@ -165,5 +165,3 @@ func orderCommentsForDisplay(comments []confluence.CommentData) []confluence.Com
 
 	return result
 }
-
-

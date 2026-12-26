@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/events"
 	"github.com/gkoos/confluence2md/internal/links"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 type runContext struct {
@@ -260,15 +260,17 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 		// Keep nil for older metadata so the next run still knows it lacks content links.
 		record.ContentLinks = pageRefsToStringIDs(crawledPage.ContentLinks)
 	}
+	record.BodyLinks = pageRefsToStringIDs(crawledPage.BodyLinks)
+	record.MacroCQLs = crawledPage.MacroCQLs
+	record.ChildrenMacro = crawledPage.ChildrenMacro
+	record.CommentsFingerprint = crawledPage.CommentsFingerprint
 	record.IncomingLinks = []string{}
 	record.CommentCount = crawledPage.CommentCount
 	record.CommentsFetchError = crawledPage.CommentFetchError
 	if crawledPage.CommentFetchError != "" {
 		logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.CommentFetchError)
 		metrics.commentFetchFailures++
-	}
-	if crawledPage.CommentCount > 0 {
-		metrics.pagesWithComments++
+	} else {
 		metrics.totalCommentsFetched += crawledPage.CommentCount
 	}
 	if strings.TrimSpace(crawledPage.AttachmentSignature) != "" {
@@ -376,6 +378,10 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		Depth:               crawledPage.Depth,
 		OutgoingLinks:       pageRefsToStringIDs(crawledPage.OutgoingLinks),
 		ContentLinks:        pageRefsToStringIDs(crawledPage.ContentLinks),
+		BodyLinks:           pageRefsToStringIDs(crawledPage.BodyLinks),
+		MacroCQLs:           crawledPage.MacroCQLs,
+		ChildrenMacro:       crawledPage.ChildrenMacro,
+		CommentsFingerprint: crawledPage.CommentsFingerprint,
 		IncomingLinks:       []string{},
 		Attachments:         savedAttachments,
 		AttachmentSignature: crawledPage.AttachmentSignature,
@@ -480,9 +486,15 @@ func logPageAttachmentWarning(host string, pageID int64, err error) {
 }
 
 func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error) {
+	incomplete := rc.crawler.Incomplete()
+	deletedPageIDs := collectDeletedPageIDs(rc.crawlResults)
+
 	if rc.dryRun {
 		pagesPreview := snapshotPageRecords(rc.writer.GetPages())
-		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults, rc.crawler.Incomplete())
+		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults, incomplete)
+		if incomplete {
+			pruneDeletedLinksFromRetainedRecords(pagesPreview, deletedPageIDs)
+		}
 		rebuildIncomingLinks(pagesPreview)
 
 		reconcileStats, err := reconcileManagedArtifacts(rc.cfg.Output.Dir, rc.previousPages, pagesPreview, true)
@@ -496,7 +508,10 @@ func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error
 		}, nil
 	}
 
-	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults, rc.crawler.Incomplete())
+	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults, incomplete)
+	if incomplete {
+		pruneDeletedLinksFromRetainedRecords(rc.writer.GetPages(), deletedPageIDs)
+	}
 
 	rewriteStats, err := finalizeTraversalOutput(rc.cfg.Output.Dir, rc.writer)
 	if err != nil {
@@ -514,7 +529,7 @@ func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error
 	}
 
 	successfulAdvanced := false
-	if metrics.errorCount == 0 {
+	if metrics.errorCount == 0 && !incomplete {
 		if err := rc.writer.MarkSuccessfulCheckpoint(rc.mode, rc.writer.CrawlStartedAt(), checkpointCompletedAt); err != nil {
 			return nil, fmt.Errorf("set successful crawl checkpoint: %w", err)
 		}
