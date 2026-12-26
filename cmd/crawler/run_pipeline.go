@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/events"
@@ -116,7 +116,7 @@ func bootstrapRun(ctx context.Context, mode, cfgFile string, dryRun bool) (*runC
 
 	fmt.Printf("\nStarting BFS crawl: %d seed(s), max depth %d, concurrency %d, rate %d rpm\n",
 		len(rc.seeds), cfg.Crawl.MaxDepth, cfg.Crawl.Concurrency, cfg.Crawl.RateLimitRPM)
-	fmt.Printf("  [Dx] fetched/visited  page-id — title  (+N links, queue:M)\n\n")
+	fmt.Printf("  [Dx] fetched/visited  page-id â€” title  (+N links, queue:M)\n\n")
 
 	for _, seed := range cfg.Crawl.Seeds {
 		if s := extractSpaceKeyFromSeed(seed); s != "" {

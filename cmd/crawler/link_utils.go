@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
 )
 

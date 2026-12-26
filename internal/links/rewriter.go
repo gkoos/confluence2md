@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gkoos/eris-connectors/confluence"
+
 	"github.com/gkoos/confluence2md/internal/store"
 )
 
@@ -79,7 +81,7 @@ func RewriteCrawledPageLinks(outputDir string, pages map[string]store.PageRecord
 // should use instead. It reports false when the destination must stay as it is:
 // external link, page outside the crawled set, or no change.
 func localLinkTarget(target, pageID, host, outputDir, srcDir string, idToLocal map[string]string) (string, bool) {
-	targetRef := ExtractPageRefFromURL(target, host)
+	targetRef := confluence.ExtractPageRefFromURL(target, host)
 	if targetRef.ID <= 0 {
 		return "", false
 	}

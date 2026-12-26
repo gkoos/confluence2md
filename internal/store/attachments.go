@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gkoos/confluence2md/internal/confluence"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 // AttachmentResult holds the outcome of downloading a single attachment.
@@ -20,7 +20,7 @@ type AttachmentResult struct {
 }
 
 // DownloadPageAttachments downloads all attachments for a page and writes them to output/attachments/.
-// Returns the list of results (including failures — callers should treat failures as non-fatal).
+// Returns the list of results (including failures â€” callers should treat failures as non-fatal).
 func DownloadPageAttachments(
 	ctx context.Context,
 	outputDir string,

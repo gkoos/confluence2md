@@ -7,8 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
 )
 
@@ -29,7 +28,7 @@ func TestAttachmentPreviewMatchesDownloadClassification(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	client, err := confluenceclient.NewClient(ts.URL, ts.URL, "u", "t", config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
+	client, err := confluenceclient.NewClient(ts.URL, ts.URL, "u", "t", confluenceclient.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}

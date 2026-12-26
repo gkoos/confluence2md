@@ -1,6 +1,6 @@
 module github.com/gkoos/confluence2md
 
-go 1.26
+go 1.26.12
 
 require (
 	github.com/ctreminiom/go-atlassian/v2 v2.12.0
@@ -14,6 +14,7 @@ require (
 require (
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
+	github.com/gkoos/eris-connectors v1.3.0 // indirect
 	github.com/go-viper/mapstructure/v2 v2.4.0 // indirect
 	github.com/gosimple/unidecode v1.0.1 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect

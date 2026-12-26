@@ -336,6 +336,9 @@ func (f *fixtureServer) uniqueRequests() []string {
 
 func (f *fixtureServer) failure(key string) (int, bool) {
 	statuses, ok := f.site.Failures[f.currentScenario()]
+	if !ok && f.currentScenario() == "repeat" {
+		statuses, ok = f.site.Failures["updates"]
+	}
 	if !ok {
 		return 0, false
 	}
@@ -345,7 +348,8 @@ func (f *fixtureServer) failure(key string) (int, bool) {
 }
 
 func (f *fixtureServer) pages() map[string]fixturePage {
-	if f.currentScenario() != "updates" {
+	scenario := f.currentScenario()
+	if scenario != "updates" && scenario != "repeat" {
 		return f.site.Pages
 	}
 	out := make(map[string]fixturePage, len(f.site.Pages))
@@ -605,8 +609,9 @@ func runFixtureScenario(t *testing.T, fs *fixtureServer, serverURL string, scena
 	return snapshot
 }
 
-// TestCrawlerFixtures replays the recorded site through the exporter three times over one
-// host: a full crawl, an updates crawl of the same output, and a dry run.
+// TestCrawlerFixtures replays the recorded site through the exporter four times over one
+// host: a full crawl, an updates crawl of the same output, an unchanged repeat of the
+// updates crawl, and a dry run.
 func TestCrawlerFixtures(t *testing.T) {
 	site := loadFixtureSite(t)
 	fs, server := newFixtureServer(t, site)
@@ -614,5 +619,6 @@ func TestCrawlerFixtures(t *testing.T) {
 	outDir := t.TempDir()
 	compareFixtureGolden(t, "full", runFixtureScenario(t, fs, server.URL, "full", "full", false, outDir))
 	compareFixtureGolden(t, "updates", runFixtureScenario(t, fs, server.URL, "updates", "updates", false, outDir))
+	compareFixtureGolden(t, "repeat", runFixtureScenario(t, fs, server.URL, "repeat", "updates", false, outDir))
 	compareFixtureGolden(t, "dry", runFixtureScenario(t, fs, server.URL, "full", "full", true, t.TempDir()))
 }

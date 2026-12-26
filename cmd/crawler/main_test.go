@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/confluence"
+	"github.com/gkoos/eris-connectors/confluence"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/store"
 )

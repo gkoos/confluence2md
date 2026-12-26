@@ -8,8 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/confluence"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestDownloadPageAttachments_PropagatesFileID(t *testing.T) {
@@ -21,7 +20,7 @@ func TestDownloadPageAttachments_PropagatesFileID(t *testing.T) {
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
+	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", confluence.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -144,7 +143,7 @@ func TestDownloadPageAttachments_TraversalNamesStayWithinAttachmentsDir(t *testi
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
+	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", confluence.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -234,7 +233,7 @@ func TestDownloadPageAttachments_PartialFileCleanedUpOnError(t *testing.T) {
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
+	client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", confluence.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
 	if err != nil {
 		t.Fatalf("new client: %v", err)
 	}
@@ -393,7 +392,7 @@ func TestDownloadPageAttachments_MultiHostFlatNames(t *testing.T) {
 		ts := httptest.NewServer(router)
 		t.Cleanup(ts.Close)
 
-		client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", config.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
+		client, err := confluence.NewClient(ts.URL, ts.URL, "u", "t", confluence.RetryConfig{MaxAttempts: 1, InitialBackoffMS: 1}, 60000, 1)
 		if err != nil {
 			t.Fatalf("host %d: new client: %v", i, err)
 		}
