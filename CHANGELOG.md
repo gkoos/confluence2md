@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0](https://github.com/gkoos/confluence2md/compare/v1.7.1...v1.8.0) (2026-12-26)
+
+
+### Features
+
+* refresh dynamic comment and macro changes on updates ([a07a121](https://github.com/gkoos/confluence2md/commit/a07a121cec557a80558802268b19689fbcf3c4f6))
+
 ## [1.7.1](https://github.com/gkoos/confluence2md/compare/v1.7.0...v1.7.1) (2026-12-18)
 
 
