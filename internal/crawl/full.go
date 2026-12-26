@@ -576,7 +576,7 @@ func (cs *CrawlSession) resolveMacros(ctx context.Context, res *confluence.Resul
 	siteBase := "https://" + page.Host
 	for _, ref := range toSharedRefs(m.refs) {
 		title := cs.macroTargetTitle(ctx, res, client, ref)
-		fmt.Fprintf(digest, "%d:%q\n", ref.ID, title)
+		_, _ = fmt.Fprintf(digest, "%d:%q\n", ref.ID, title)
 		fmt.Fprintf(&buf, "- [%s](%s/wiki/pages/viewpage.action?pageId=%d)\n", title, siteBase, ref.ID)
 	}
 	m.markdown = buf.String()
