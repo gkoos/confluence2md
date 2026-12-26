@@ -10,31 +10,23 @@ import (
 	"github.com/gkoos/confluence2md/internal/store"
 )
 
-func TestReusedLinksChildFallback(t *testing.T) {
+func TestReusedChildrenFallback(t *testing.T) {
 	const host = "company.atlassian.net"
-	previous := store.PageRecord{
-		ContentLinks:  []string{host + "/1"},
-		BodyLinks:     []string{host + "/1"},
-		OutgoingLinks: []string{host + "/1", host + "/5"},
-		MacroLinks:    []string{},
-		LinkHosts:     []string{host},
-	}
-	page := &confluence.Page{
-		Host:     host,
-		Warnings: []string{"child page fetch failed: boom"},
-	}
-	res := &confluence.Result{Pages: map[string]*confluence.Page{}}
+	previous := store.PageRecord{ChildrenMacro: false}
+	previousContent := []store.PageRef{{Host: host, ID: 1}}
+	previousOutgoing := []store.PageRef{{Host: host, ID: 1}, {Host: host, ID: 5}}
+	page := &confluence.Page{Host: host}
 
 	enabled := &CrawlSession{config: &config.Config{Crawl: config.CrawlConfig{FollowChildren: true}}}
-	_, _, outgoing, _ := enabled.reusedLinks(res, previous, page, true, false)
-	if got := refIDs(outgoing, host); len(got) != 2 || got[1] != 5 {
-		t.Fatalf("outgoing = %v, want the previous child kept when child discovery failed", got)
+	children := enabled.reusedChildren(previous, previousContent, previousOutgoing, page, false)
+	if got := refIDs(children, host); len(got) != 1 || got[0] != 5 {
+		t.Fatalf("children = %v, want the previous child kept when child discovery failed", got)
 	}
 
 	disabled := &CrawlSession{config: &config.Config{Crawl: config.CrawlConfig{FollowChildren: false}}}
-	_, _, outgoing, _ = disabled.reusedLinks(res, previous, page, true, false)
-	if got := refIDs(outgoing, host); len(got) != 1 || got[0] != 1 {
-		t.Fatalf("outgoing = %v, want no child edges when follow_children is disabled", got)
+	children = disabled.reusedChildren(previous, previousContent, previousOutgoing, page, false)
+	if got := refIDs(children, host); len(got) != 0 {
+		t.Fatalf("children = %v, want no child edges when follow_children is disabled", got)
 	}
 }
 

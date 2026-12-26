@@ -69,6 +69,7 @@ type fixtureOverlay struct {
 	Removed  []string                  `json:"removed"`
 	Comments map[string]fixtureComment `json:"comments"`
 	Search   map[string][]string       `json:"search"`
+	Children map[string][]string       `json:"children"`
 }
 
 type fixtureSite struct {
@@ -354,13 +355,14 @@ func (f *fixtureServer) failure(key string) (int, bool) {
 }
 
 // overlay returns the site overlay for the current scenario: the updates overlay is part of
-// every scenario after the first full run.
+// every scenario after the first full run, and the dynamic overlay is part of the scenarios
+// after it.
 func (f *fixtureServer) overlay() fixtureOverlay {
 	scenario := f.currentScenario()
 	if scenario == "updates" || scenario == "repeat" {
 		return f.site.Updates
 	}
-	if scenario == "dynamic" {
+	if scenario == "dynamic" || scenario == "partial" {
 		merged := f.site.Updates
 		if merged.Pages == nil {
 			merged.Pages = map[string]fixturePage{}
@@ -371,6 +373,7 @@ func (f *fixtureServer) overlay() fixtureOverlay {
 		merged.Removed = append(append([]string{}, merged.Removed...), f.site.Dynamic.Removed...)
 		merged.Comments = mergeComments(f.site.Updates.Comments, f.site.Dynamic.Comments)
 		merged.Search = mergeSearch(f.site.Updates.Search, f.site.Dynamic.Search)
+		merged.Children = mergeChildren(f.site.Updates.Children, f.site.Dynamic.Children)
 
 		return merged
 	}
@@ -408,6 +411,22 @@ func (f *fixtureServer) comments() map[string]fixtureComment {
 
 func (f *fixtureServer) searchResults() map[string][]string {
 	return mergeSearch(f.site.Search, f.overlay().Search)
+}
+
+func (f *fixtureServer) children() map[string][]string {
+	return mergeChildren(f.site.Children, f.overlay().Children)
+}
+
+func mergeChildren(base, overlay map[string][]string) map[string][]string {
+	out := make(map[string][]string, len(base)+len(overlay))
+	for id, children := range base {
+		out[id] = children
+	}
+	for id, children := range overlay {
+		out[id] = children
+	}
+
+	return out
 }
 
 func mergeComments(base, overlay map[string]fixtureComment) map[string]fixtureComment {
@@ -551,7 +570,7 @@ func (f *fixtureServer) pageChildren(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	results := []map[string]any{}
-	for _, child := range f.site.Children[id] {
+	for _, child := range f.children()[id] {
 		results = append(results, map[string]any{"id": child, "type": "page"})
 	}
 	writeFixtureJSON(w, http.StatusOK, map[string]any{"results": results, "_links": map[string]any{}})
@@ -693,9 +712,10 @@ func runFixtureScenario(t *testing.T, fs *fixtureServer, serverURL string, scena
 	return snapshot
 }
 
-// TestCrawlerFixtures replays the recorded site through the exporter five times over one
+// TestCrawlerFixtures replays the recorded site through the exporter six times over one
 // host: a full crawl, an updates crawl of the same output, an unchanged repeat of the updates
-// crawl, an updates crawl with only a comment and a macro result changed, and a dry run.
+// crawl, an updates crawl with only a comment and a macro result changed, an updates crawl
+// whose discovery fails while every reached page succeeds, and a dry run.
 func TestCrawlerFixtures(t *testing.T) {
 	site := loadFixtureSite(t)
 	fs, server := newFixtureServer(t, site)
@@ -705,5 +725,6 @@ func TestCrawlerFixtures(t *testing.T) {
 	compareFixtureGolden(t, "updates", runFixtureScenario(t, fs, server.URL, "updates", "updates", false, outDir))
 	compareFixtureGolden(t, "repeat", runFixtureScenario(t, fs, server.URL, "repeat", "updates", false, outDir))
 	compareFixtureGolden(t, "dynamic", runFixtureScenario(t, fs, server.URL, "dynamic", "updates", false, outDir))
+	compareFixtureGolden(t, "partial", runFixtureScenario(t, fs, server.URL, "partial", "updates", false, outDir))
 	compareFixtureGolden(t, "dry", runFixtureScenario(t, fs, server.URL, "full", "full", true, t.TempDir()))
 }

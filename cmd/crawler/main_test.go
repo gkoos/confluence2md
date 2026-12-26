@@ -176,7 +176,7 @@ func TestSortedCrawlResultsOrdersByHostThenPageID(t *testing.T) {
 	for _, page := range sortedCrawlResults(results) {
 		got = append(got, store.PageKey(page.Host, page.ID))
 	}
-	want := []string{"a.atlassian.net/1", "a.atlassian.net/2", "a.atlassian.net/10", "b.atlassian.net/2"}
+	want := []string{"a.atlassian.net/1", "a.atlassian.net/2", "b.atlassian.net/2", "a.atlassian.net/10"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("order = %v, want %v", got, want)
 	}

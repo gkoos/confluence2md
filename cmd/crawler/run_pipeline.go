@@ -194,7 +194,7 @@ func processTraversalResults(ctx context.Context, rc *runContext, metrics *runMe
 	return nil
 }
 
-// sortedCrawlResults is the crawl result in a deterministic order: host, then page ID.
+// sortedCrawlResults is the crawl result in a deterministic order: page ID, then host.
 func sortedCrawlResults(results map[string]*crawl.CrawledPage) []*crawl.CrawledPage {
 	keys := make([]string, 0, len(results))
 	for key := range results {
@@ -205,11 +205,11 @@ func sortedCrawlResults(results map[string]*crawl.CrawledPage) []*crawl.CrawledP
 		if left == nil || right == nil {
 			return keys[i] < keys[j]
 		}
-		if left.Host != right.Host {
-			return left.Host < right.Host
-		}
 		if left.ID != right.ID {
 			return left.ID < right.ID
+		}
+		if left.Host != right.Host {
+			return left.Host < right.Host
 		}
 
 		return keys[i] < keys[j]
@@ -367,15 +367,17 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 			logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.AttachmentFetchError)
 		}
 		previous, hasPrevious := rc.previousPages[pageIDStr]
+		preview := previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
 		reuseAttachments := hasPrevious &&
 			previous.AttachmentSignature == crawledPage.AttachmentSignature &&
+			previewSaved(preview, previous.Attachments) &&
 			attachmentsPresent(rc.cfg.Output.Dir, previous.Attachments)
 		var results []store.AttachmentResult
 		switch {
 		case reuseAttachments:
-			results = previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
+			results = preview
 		case rc.dryRun:
-			results = previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
+			results = preview
 		default:
 			results = store.DownloadPageAttachments(ctx, rc.cfg.Output.Dir, pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB, rc.clientFor(crawledPage.Host))
 		}
@@ -406,6 +408,12 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	if !rc.dryRun {
 		commentsMD := convert.CommentsToMarkdown(crawledPage.Comments)
 		if commentsMD != "" {
+			absolute, err := absolutizeConfluenceLinks(commentsMD, "https://"+crawledPage.Host)
+			if err != nil {
+				logPageWithLevel("WARN", crawledPage.Host, pageID, "absolutize comment links failed: %v", err)
+			} else {
+				commentsMD = absolute
+			}
 			markdown = strings.TrimRight(markdown, "\n") + "\n\n" + commentsMD + "\n"
 		}
 	}
@@ -479,6 +487,25 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	}
 	metrics.successCount++
 	return nil
+}
+
+// previewSaved reports whether every attachment the preview would save was saved by the
+// previous run.
+func previewSaved(preview []store.AttachmentResult, saved []string) bool {
+	savedSet := make(map[string]bool, len(saved))
+	for _, filename := range saved {
+		savedSet[strings.TrimSpace(filename)] = true
+	}
+	for _, result := range preview {
+		if result.Error != nil || result.Filename == "" {
+			continue
+		}
+		if !savedSet[result.Filename] {
+			return false
+		}
+	}
+
+	return true
 }
 
 // attachmentsPresent reports whether every recorded attachment file still exists.

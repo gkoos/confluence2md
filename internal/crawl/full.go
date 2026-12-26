@@ -233,30 +233,42 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 
 	commentWarning := warningWithPrefix(page, "comments fetch failed")
 	commentOK := commentWarning == ""
+	macroOK := warningWithPrefix(page, "contentbylabel query failed") == ""
 	childOK := warningWithPrefix(page, "child page fetch failed") == ""
-	refreshed := commentOK && warningWithPrefix(page, "contentbylabel query failed") == ""
+
+	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
+	previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
+	previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
+	previousMacro := parseOutgoingLinkRefs(previous.MacroLinks, page.Host)
+
+	commentEdges := differenceRefs(differenceRefs(previousContent, body), previousMacro)
+	macroEdges := previousMacro
+	macroChanged := false
+	if macroOK {
+		macroEdges = withoutDeletedPages(fromSharedRefs(page.Links.Macro), res)
+		macroChanged = !sameRefSet(macroEdges, previousMacro)
+	}
+	if commentOK {
+		commentEdges = fromSharedRefs(page.Links.Comments)
+	}
+
+	content := dedupRefs(append(append(append([]store.PageRef{}, body...), commentEdges...), macroEdges...))
+	children := cs.reusedChildren(previous, previousContent, previousOutgoing, page, childOK)
+	outgoing := dedupRefs(append(append([]store.PageRef{}, content...), children...))
 
 	fingerprint := previous.CommentsFingerprint
 	commentCount := previous.CommentCount
-	commentError := previous.CommentsFetchError
-	if refreshed {
+	commentError := ""
+	if commentOK {
 		commentCount = len(page.Comments)
 		fingerprint = commentsFingerprint(page.Comments)
-		commentError = ""
-	} else if !commentOK {
+	} else {
 		commentError = commentWarning
 	}
-
-	body, content, outgoing, macroChanged := cs.reusedLinks(res, previous, page, refreshed, childOK)
-	commentsChanged := refreshed && (fingerprint != previous.CommentsFingerprint || previous.CommentsFetchError != "")
+	commentsChanged := commentOK && (fingerprint != previous.CommentsFingerprint || previous.CommentsFetchError != "")
 	if commentsChanged || macroChanged {
 		// The comments or a dynamic macro result changed since the page was last rendered.
-		return cs.rerenderPage(ctx, res, page, previous, body, content, outgoing, fingerprint)
-	}
-
-	macroLinks := parseOutgoingLinkRefs(previous.MacroLinks, page.Host)
-	if refreshed {
-		macroLinks = fromSharedRefs(page.Links.Macro)
+		return cs.rerenderPage(ctx, res, page, previous, body, content, outgoing, macroEdges, commentOK)
 	}
 
 	reused := &CrawledPage{
@@ -268,7 +280,7 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
 		BodyLinks:           body,
-		MacroLinks:          macroLinks,
+		MacroLinks:          macroEdges,
 		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
@@ -301,40 +313,25 @@ func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, 
 	return reused
 }
 
-// reusedLinks rebuilds the edges of an unchanged page. Comment and macro links advance only
-// when both refreshes succeeded: on a partial refresh the previously rendered edges stay until
-// the next attempt. macroChanged reports that the macro targets differ from the ones the page
-// was last rendered with; child following disabled without a children macro drops child edges.
-func (cs *CrawlSession) reusedLinks(res *confluence.Result, previous store.PageRecord, page *confluence.Page, refreshed, childOK bool) ([]store.PageRef, []store.PageRef, []store.PageRef, bool) {
-	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
-	previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
-	previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
-
-	edges := differenceRefs(previousContent, body)
-	macroChanged := false
-	if refreshed {
-		edges = dedupRefs(append(fromSharedRefs(page.Links.Comments), fromSharedRefs(page.Links.Macro)...))
-		previousMacro := parseOutgoingLinkRefs(previous.MacroLinks, page.Host)
-		macroChanged = !sameRefSet(withoutDeletedPages(fromSharedRefs(page.Links.Macro), res), withoutDeletedPages(previousMacro, res))
+// reusedChildren returns the child edges of an unchanged page: refreshed when the crawl listed
+// them, the previous ones when a required listing failed, and none when child following is
+// disabled without a children macro.
+func (cs *CrawlSession) reusedChildren(previous store.PageRecord, previousContent, previousOutgoing []store.PageRef, page *confluence.Page, childOK bool) []store.PageRef {
+	if !cs.config.Crawl.FollowChildren && !previous.ChildrenMacro {
+		return nil
 	}
-	content := dedupRefs(append(append([]store.PageRef{}, body...), edges...))
-
-	var children []store.PageRef
-	if cs.config.Crawl.FollowChildren || previous.ChildrenMacro {
-		children = previousChildRefs(previousOutgoing, previousContent)
-		if childOK {
-			children = fromSharedRefs(page.Links.Children)
-		}
+	if childOK {
+		return fromSharedRefs(page.Links.Children)
 	}
 
-	outgoing := dedupRefs(append(append([]store.PageRef{}, content...), children...))
-
-	return body, content, outgoing, macroChanged
+	return previousChildRefs(previousOutgoing, previousContent)
 }
 
-// rerenderPage classifies an unchanged page whose comments changed as a rerender: the real run
-// fetches the body and renders it, the dry run reports the same classification without writing.
-func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord, body, content, outgoing []store.PageRef, fingerprint string) *CrawledPage {
+// rerenderPage classifies an unchanged page whose comments or macro results changed as a
+// rerender: the real run fetches the body and renders it, the dry run reports the same
+// classification without writing. Comments the crawl could not refresh are fetched here, and a
+// failure keeps the previous artifact for the next attempt.
+func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord, body, content, outgoing, macroEdges []store.PageRef, commentOK bool) *CrawledPage {
 	rendered := &CrawledPage{
 		ID:                  page.ID,
 		Host:                page.Host,
@@ -342,7 +339,7 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
 		BodyLinks:           body,
-		MacroLinks:          fromSharedRefs(page.Links.Macro),
+		MacroLinks:          macroEdges,
 		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
@@ -352,9 +349,8 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		SourceURL:           previous.SourceURL,
 		CrawledAt:           time.Now(),
 		Depth:               page.Depth,
-		Comments:            page.Comments,
-		CommentCount:        len(page.Comments),
-		CommentsFingerprint: fingerprint,
+		CommentCount:        previous.CommentCount,
+		CommentsFingerprint: previous.CommentsFingerprint,
 		CreatedByID:         previous.CreatedByID,
 		CreatedByName:       previous.CreatedByName,
 		LastModifiedByID:    previous.LastModifiedByID,
@@ -375,6 +371,19 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 
 		return rendered
 	}
+	comments := page.Comments
+	if !commentOK {
+		fetchedComments, err := client.GetPageComments(ctx, page.ID)
+		if err != nil {
+			rendered.FetchError = fmt.Sprintf("comments fetch failed: %v", err)
+
+			return rendered
+		}
+		comments = fetchedComments
+	}
+	rendered.Comments = comments
+	rendered.CommentCount = len(comments)
+	rendered.CommentsFingerprint = commentsFingerprint(comments)
 	if cs.config.Attachments.Download {
 		attachments, err := client.GetPageAttachments(ctx, page.ID)
 		if err != nil {
@@ -417,7 +426,7 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, res *confluence.Result
 		markdown = fmt.Sprintf("# %s\n\n%s", previous.Title, markdown)
 	}
 	rendered.Markdown = markdown
-	cs.appendRelatedPages(ctx, res, rendered, page)
+	cs.appendRelatedPages(ctx, res, rendered, page, toSharedRefs(macroEdges))
 
 	return rendered
 }
@@ -482,12 +491,12 @@ func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result,
 		markdown = fmt.Sprintf("# %s\n\n%s", adapted.Title, markdown)
 	}
 	adapted.Markdown = markdown
-	cs.appendRelatedPages(ctx, res, adapted, page)
+	cs.appendRelatedPages(ctx, res, adapted, page, page.Links.Macro)
 
 	return adapted
 }
 
-func (cs *CrawlSession) appendRelatedPages(ctx context.Context, res *confluence.Result, adapted *CrawledPage, page *confluence.Page) {
+func (cs *CrawlSession) appendRelatedPages(ctx context.Context, res *confluence.Result, adapted *CrawledPage, page *confluence.Page, macroRefs []confluence.PageRef) {
 	if len(page.MacroCQLs) == 0 {
 		return
 	}
@@ -499,7 +508,7 @@ func (cs *CrawlSession) appendRelatedPages(ctx context.Context, res *confluence.
 	var buf strings.Builder
 	buf.WriteString("\n\n## Related pages\n\n")
 	siteBase := "https://" + page.Host
-	for _, ref := range page.Links.Macro {
+	for _, ref := range macroRefs {
 		title := cs.macroTargetTitle(ctx, res, client, ref)
 		fmt.Fprintf(&buf, "- [%s](%s/wiki/pages/viewpage.action?pageId=%d)\n", title, siteBase, ref.ID)
 	}
