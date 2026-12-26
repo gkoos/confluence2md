@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/gkoos/confluence2md/internal/confluence"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 // CommentsToMarkdown renders comments in a plain, readable format.
@@ -165,5 +165,3 @@ func orderCommentsForDisplay(comments []confluence.CommentData) []confluence.Com
 
 	return result
 }
-
-

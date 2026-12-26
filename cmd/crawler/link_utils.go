@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 var (

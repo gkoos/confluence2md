@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gkoos/confluence2md/internal/confluence"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestCommentsToMarkdown_PreservesCodeBlockBlankLines(t *testing.T) {

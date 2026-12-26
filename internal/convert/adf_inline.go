@@ -99,5 +99,3 @@ func renderMedia(node ADFNode, _ *RenderContext, buf *strings.Builder) {
 func renderInlineExtension(node ADFNode, ctx *RenderContext, buf *strings.Builder) {
 	renderExtensionNode(node, ctx, buf)
 }
-
-

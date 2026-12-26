@@ -2,17 +2,18 @@ package crawl
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/gkoos/eris-connectors/confluence"
+
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/confluence"
 	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/events"
-	"github.com/gkoos/confluence2md/internal/links"
 	"github.com/gkoos/confluence2md/internal/store"
 )
 
@@ -31,6 +32,14 @@ type CrawledPage struct {
 	SpaceKey             string
 	OutgoingLinks        []store.PageRef // host-scoped refs of all linked pages
 	ContentLinks         []store.PageRef // links from page content, comments and macros, without child pages
+	BodyLinks            []store.PageRef // links from the page body only
+	MacroLinks           []store.PageRef // macro targets the page was last rendered with
+	LinkHosts            []string        // hosts the body links were extracted for
+	MacroResults         map[string][]int64
+	MacroFingerprint     string
+	MacroCQLs            []string // contentbylabel queries of the body
+	ChildrenMacro        bool     // the body lists its child pages
+	CommentsFingerprint  string   // digest of the rendered comments
 	ExternalLinksSkipped int
 	Version              int
 	SourceURL            string
@@ -56,89 +65,52 @@ type CrawledPage struct {
 	ParentID *int64
 }
 
-type queueDropSample struct {
-	PageID int64
-	Depth  int
+// CrawlStats is the typed snapshot of a crawl's counters and depth spread.
+type CrawlStats struct {
+	TotalPages            int
+	TotalLinks            int
+	UniqueInternalTargets int
+	QueueDrops            int
+	QueueDropSampleCount  int
+	DepthDistribution     map[int]int
 }
 
-const maxQueueDropSamples = 20
-
-// NodeHandlerResult is the mode-specific output produced per traversed node.
-// The traversal engine only depends on FetchError and Deleted directly: the link
-// set, title and external-skip count are read from Page when a handler emits one,
-// so a page payload is the single source of truth for those values.
-type NodeHandlerResult struct {
-	Page       *CrawledPage
-	FetchError string
-	Deleted    bool
-}
-
-// CrawlNodeHandler processes a single traversed node.
-type CrawlNodeHandler func(ctx context.Context, host string, pageID int64, depth int) *NodeHandlerResult
-
-// CrawlSession manages the full BFS traversal
+// CrawlSession runs the shared Confluence crawler and adapts its pages for the exporter.
 type CrawlSession struct {
 	clients       *confluence.ClientSet
 	config        *config.Config
 	dryRun        bool
-	maxDepth      int
-	concurrency   int
-	seedSpaceKey  string // resolved alpha space key for title lookups
-	nodeHandler   CrawlNodeHandler
+	seedSpaceKey  string
 	previousPages map[string]store.PageRecord
+	stats         CrawlStats
 
-	// BFS state
-	queue   chan queueItem
-	visited map[string]bool
-	results map[string]*CrawledPage
-	mu      sync.RWMutex
-
-	// Concurrency control
-	semaphore chan struct{}
-
-	// Work tracking
-	pendingWork sync.WaitGroup
-
-	// Tracking
-	totalFetched      int
-	enqueueDrops      int
-	enqueueDropSample []queueDropSample
-}
-
-type queueItem struct {
-	host   string
-	pageID int64
-	depth  int
+	incomplete        bool
+	incompleteReasons []string
+	titleCache        map[string]string
 }
 
 // NewCrawlSession creates a new BFS crawler session
 func NewCrawlSession(clients *confluence.ClientSet, cfg *config.Config, seedSpaceKey string) *CrawlSession {
-	cs := &CrawlSession{
+	return &CrawlSession{
 		clients:      clients,
 		config:       cfg,
-		maxDepth:     cfg.Crawl.MaxDepth,
-		concurrency:  cfg.Crawl.Concurrency,
 		seedSpaceKey: seedSpaceKey,
-
-		queue:     make(chan queueItem, cfg.Crawl.QueueSize),
-		visited:   make(map[string]bool),
-		results:   make(map[string]*CrawledPage),
-		semaphore: make(chan struct{}),
+		titleCache:   map[string]string{},
 	}
-
-	// Default to full mode behavior; updates mode can override this callback.
-	cs.nodeHandler = cs.processFullNode
-
-	return cs
 }
 
-// SetNodeHandler overrides per-node processing while keeping traversal behavior identical.
-func (cs *CrawlSession) SetNodeHandler(handler CrawlNodeHandler) error {
-	if handler == nil {
-		return fmt.Errorf("node handler cannot be nil")
+// Incomplete reports that discovery did not finish, so absence proves nothing.
+func (cs *CrawlSession) Incomplete() bool {
+	return cs != nil && cs.incomplete
+}
+
+// IncompleteReasons names the discovery steps that did not finish.
+func (cs *CrawlSession) IncompleteReasons() []string {
+	if cs == nil {
+		return nil
 	}
-	cs.nodeHandler = handler
-	return nil
+
+	return cs.incompleteReasons
 }
 
 // SetDryRun enables or disables dry-run traversal behavior.
@@ -149,416 +121,178 @@ func (cs *CrawlSession) SetDryRun(dryRun bool) {
 // EnableUpdatesMode switches traversal to updates-mode node handling.
 func (cs *CrawlSession) EnableUpdatesMode(previousPages map[string]store.PageRecord) {
 	cs.previousPages = previousPages
-	cs.nodeHandler = cs.processUpdatesNode
 }
 
-// Run executes the full BFS crawl starting from seed pages
+// Stats returns crawl statistics
+func (cs *CrawlSession) Stats() CrawlStats {
+	return cs.stats
+}
+
+// Run crawls from the seeds through the shared crawler and adapts every page for export.
 func (cs *CrawlSession) Run(ctx context.Context, seeds []store.PageRef) (map[string]*CrawledPage, error) {
-	// Initialize semaphore with concurrency limit
-	cs.semaphore = make(chan struct{}, cs.concurrency)
-
-	// Start worker goroutines
-	var workerWg sync.WaitGroup
-	for i := 0; i < cs.concurrency; i++ {
-		workerWg.Add(1)
-		go cs.worker(ctx, &workerWg)
+	opts := confluence.Options{
+		Clients:        cs.clients,
+		Seeds:          toSharedRefs(seeds),
+		SpaceKey:       cs.seedSpaceKey,
+		MaxDepth:       cs.config.Crawl.MaxDepth,
+		Concurrency:    cs.config.Crawl.Concurrency,
+		QueueSize:      cs.config.Crawl.QueueSize,
+		FollowChildren: cs.config.Crawl.FollowChildren,
+		Attachments:    cs.config.Attachments.Download,
+		OnEvent:        cs.onEvent,
+	}
+	if cs.previousPages != nil {
+		opts.Previous = cs.previousForShared()
 	}
 
-	// Enqueue seed pages at depth 0. The send happens outside the lock: a bounded queue can
-	// block here, and a worker that has to take cs.mu to record its own work could never drain
-	// the queue that the blocked send is waiting on.
-	for _, seed := range seeds {
-		key := seed.Key()
-		cs.mu.Lock()
-		shouldEnqueue := !cs.visited[key]
-		if shouldEnqueue {
-			cs.visited[key] = true
-			cs.pendingWork.Add(1)
-		}
-		cs.mu.Unlock()
-		if shouldEnqueue {
-			cs.queue <- queueItem{host: seed.Host, pageID: seed.ID, depth: 0}
-		}
-	}
-
-	// Wait for all pending work to complete
-	cs.pendingWork.Wait()
-
-	// Close queue to signal workers to exit
-	close(cs.queue)
-	workerWg.Wait()
-
-	// If the context was cancelled or timed out, report that instead of success.
-	if err := ctx.Err(); err != nil {
-		return cs.results, err
-	}
-
-	if cs.enqueueDrops > 0 {
-		return cs.results, fmt.Errorf("crawl queue saturated: dropped %d discovered page(s); sample=%s", cs.enqueueDrops, cs.queueDropSampleSummary())
-	}
-
-	return cs.results, nil
-}
-
-func (cs *CrawlSession) queueDropSampleSummary() string {
-	if len(cs.enqueueDropSample) == 0 {
-		return "none"
-	}
-
-	parts := make([]string, 0, len(cs.enqueueDropSample))
-	for _, sample := range cs.enqueueDropSample {
-		parts = append(parts, fmt.Sprintf("%d@d%d", sample.PageID, sample.Depth))
-	}
-	return strings.Join(parts, ",")
-}
-
-// worker processes items from the queue
-func (cs *CrawlSession) worker(ctx context.Context, wg *sync.WaitGroup) {
-	defer wg.Done()
-
-	for item := range cs.queue {
-		// Check for context cancellation before processing
-		if ctx.Err() != nil {
-			cs.pendingWork.Done()
-			continue
-		}
-
-		// Check depth limit
-		if item.depth > cs.maxDepth {
-			cs.pendingWork.Done()
-			continue
-		}
-
-		// Acquire semaphore slot with context awareness
-		select {
-		case cs.semaphore <- struct{}{}:
-			// Acquired successfully
-		case <-ctx.Done():
-			cs.pendingWork.Done()
-			continue
-		}
-
-		// Process node via mode-specific callback.
-		result := cs.nodeHandler(ctx, item.host, item.pageID, item.depth)
-		if result == nil {
-			result = &NodeHandlerResult{FetchError: "node handler returned nil result"}
-		}
-		if result.Deleted {
-			if result.Page == nil {
-				result.Page = &CrawledPage{
-					ID:        item.pageID,
-					Host:      item.host,
-					Deleted:   true,
-					CrawledAt: time.Now(),
-					Depth:     item.depth,
-				}
-			} else {
-				result.Page.Deleted = true
-			}
-		}
-
-		var title string
-		var links []store.PageRef
-		externalSkipped := 0
-		if result.Page != nil {
-			title = result.Page.Title
-			links = result.Page.OutgoingLinks
-			externalSkipped = result.Page.ExternalLinksSkipped
-		}
-
-		key := store.PageKey(item.host, item.pageID)
-
-		cs.mu.Lock()
-		if result.Page != nil {
-			cs.results[key] = result.Page
-		}
-		cs.totalFetched++
-		fetched := cs.totalFetched
-		visited := len(cs.visited)
-		cs.mu.Unlock()
-
-		// Release semaphore BEFORE enqueuing children — otherwise all workers can
-		// deadlock holding semaphore slots while blocking on a full queue channel.
-		<-cs.semaphore
-
-		childCount := 0
-		if !result.Deleted && result.FetchError == "" && item.depth < cs.maxDepth {
-			cs.enqueueChildren(item.depth, links)
-			childCount = len(links)
-		}
-
-		depthPrefix := fmt.Sprintf("D%d", item.depth)
-		pageEvent := map[string]any{"host": item.host, "page_id": item.pageID, "depth": item.depth, "title": title}
-		if result.FetchError != "" {
-			fmt.Printf("  [%s] ERR  %d — %s: %s\n", depthPrefix, item.pageID, title, result.FetchError)
-			pageEvent["status"] = "error"
-			pageEvent["error"] = result.FetchError
-		} else if result.Deleted {
-			fmt.Printf("  [%s] DEL  %d — %s\n", depthPrefix, item.pageID, title)
-			pageEvent["status"] = "deleted"
-		} else {
-			fmt.Printf("  [%s] %3d/%-3d  %d — %s  (+%d links, ext-skip:%d, queue:%d)\n",
-				depthPrefix, fetched, visited, item.pageID, title, childCount, externalSkipped, len(cs.queue))
-			pageEvent["status"] = "fetched"
-			pageEvent["fetched"] = fetched
-			pageEvent["visited"] = visited
-			pageEvent["links"] = childCount
-			pageEvent["queue"] = len(cs.queue)
-		}
-		events.Emit("crawl_page", pageEvent)
-
-		cs.pendingWork.Done()
-	}
-}
-
-// processFullNode fetches, converts, and extracts links for full mode.
-func (cs *CrawlSession) processFullNode(ctx context.Context, host string, pageID int64, depth int) *NodeHandlerResult {
-	client := cs.clients.ForHost(host)
-	if client == nil {
-		page := &CrawledPage{
-			ID:         pageID,
-			Host:       host,
-			Depth:      depth,
-			CrawledAt:  time.Now(),
-			FetchError: fmt.Sprintf("no client for host %q", host),
-		}
-		return &NodeHandlerResult{Page: page, FetchError: page.FetchError}
-	}
-
-	page := &CrawledPage{
-		ID:        pageID,
-		Host:      host,
-		Depth:     depth,
-		CrawledAt: time.Now(),
-	}
-
-	// Fetch page by ID
-	fetchedPage, err := client.GetPageByID(ctx, pageID, cs.seedSpaceKey)
+	res, err := confluence.Crawl(ctx, opts)
 	if err != nil {
-		if confluence.IsNotFound(err) {
-			return deletedNodeResult(host, pageID, depth, "")
-		}
-		// A permission-denied fetch is reported and counted like any other
-		// per-page failure and does not abort the crawl (FR-011). The
-		// message is classified (missing scope vs rejected credential) so
-		// the operator can tell the two apart without inspecting source or
-		// network traces (FR-009, FR-010).
-		page.FetchError = fmt.Sprintf("fetch failed: %s", confluence.DescribeAuthFailure(client.Mode(), fmt.Sprintf("page %d", pageID), err))
-		return &NodeHandlerResult{Page: page, FetchError: page.FetchError}
+		return nil, err
 	}
-	if strings.EqualFold(strings.TrimSpace(fetchedPage.Status), "trashed") {
-		return deletedNodeResult(host, pageID, depth, fetchedPage.Title)
-	}
+	cs.incomplete = res.Incomplete
+	cs.incompleteReasons = append([]string{}, res.IncompleteReasons...)
+	results := cs.adapt(ctx, res)
+	cs.stats = statsOf(results)
 
-	page.Title = fetchedPage.Title
-	page.SourceURL = fetchedPage.Links.Webui
-	page.CanonicalURL = fetchedPage.Links.Webui
-	page.Version = fetchedPage.Version.Number
-	page.SpaceKey = fetchedPage.Space.Key
-
-	// Temporal metadata
-	page.CreatedAt = fetchedPage.CreatedAt
-	page.LastModifiedAt = fetchedPage.Version.CreatedAt
-
-	// Author metadata
-	page.CreatedByID = fetchedPage.AuthorID
-	page.LastModifiedByID = fetchedPage.Version.AuthorID
-	if page.CreatedByID != "" {
-		page.CreatedByName = client.GetUserDisplayName(ctx, page.CreatedByID)
-	}
-	if page.LastModifiedByID != "" {
-		page.LastModifiedByName = client.GetUserDisplayName(ctx, page.LastModifiedByID)
-	}
-
-	// Hierarchy metadata
-	if fetchedPage.ParentID != "" {
-		if parentID, err := strconv.ParseInt(fetchedPage.ParentID, 10, 64); err == nil {
-			page.ParentID = &parentID
-		}
-	}
-
-	// Fetch page comments (best-effort). Failure is non-fatal for page export.
-	comments, err := client.GetPageComments(ctx, pageID)
-	if err != nil {
-		page.CommentFetchError = fmt.Sprintf("comments fetch failed: %v", err)
-	} else {
-		page.Comments = comments
-		page.CommentCount = len(comments)
-	}
-
-	// Fetch attachment metadata (best-effort). Failure is non-fatal for page export.
-	if cs.config.Attachments.Download {
-		attachments, err := client.GetPageAttachments(ctx, pageID)
-		if err != nil {
-			page.AttachmentFetchError = fmt.Sprintf("attachments fetch failed: %v", err)
-		} else {
-			page.Attachments = attachments
-			page.AttachmentSignature = confluence.ComputeAttachmentSignature(attachments)
-		}
-	}
-
-	allowedHosts := cs.clients.AllowedHosts()
-
-	// Extract outgoing page refs from ADF JSON
-	page.OutgoingLinks, page.ExternalLinksSkipped = links.ExtractPageIDsFromADFWithStats(fetchedPage.Body.ADF.Value, host, allowedHosts)
-
-	// Also extract links from comment bodies so pages referenced only in
-	// comments are discovered and crawled.
-	for _, comment := range page.Comments {
-		commentRefs, _ := links.ExtractPageIDsFromADFWithStats(comment.Body, host, allowedHosts)
-		page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, commentRefs...))
-	}
-
-	// If the page contains a "contentbylabel" macro, the listed pages are not
-	// represented as inline links in ADF — execute the embedded CQL query and
-	// add matching page IDs to the outgoing link set.
-	//
-	// In non-dry-run mode we also append a "Related pages" section to rendered
-	// markdown so link rewriting can convert these URLs to local relative paths.
-	for _, cql := range links.ExtractContentByLabelCQLs(fetchedPage.Body.ADF.Value) {
-		cqlIDs, err := client.SearchPagesByCQL(ctx, cql)
-		if err != nil {
-			// Non-fatal: log but continue.
-			fmt.Printf("  [D%d] WARN  %d — contentbylabel CQL search failed: %v\n", depth, pageID, err)
-			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("contentbylabel CQL search failed: %v", err)})
-			continue
-		}
-		page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, refsForHost(host, cqlIDs)...))
-
-		if cs.dryRun {
-			continue
-		}
-
-		// Build a Related pages list and append to markdown. Use viewpage.action
-		// URLs — the same format the link rewriter resolves to local paths.
-		var relatedBuf strings.Builder
-		relatedBuf.WriteString("\n\n## Related pages\n\n")
-		siteBase := "https://" + host
-		for _, id := range cqlIDs {
-			title, err := client.GetPageTitleByID(ctx, int(id))
-			if err != nil || title == "" {
-				title = strconv.FormatInt(id, 10)
-			}
-			fmt.Fprintf(&relatedBuf, "- [%s](%s/wiki/pages/viewpage.action?pageId=%d)\n",
-				title, siteBase, id)
-		}
-		page.Markdown += relatedBuf.String()
-	}
-
-	// If the page contains a "children" macro, or follow_children is enabled,
-	// child pages are not represented as inline links in ADF — fetch them via
-	// the API and add to outgoing links. Content links are recorded first so
-	// that updates mode can refresh children without re-fetching the page.
-	page.ContentLinks = append([]store.PageRef{}, page.OutgoingLinks...)
-	if links.HasChildrenMacro(fetchedPage.Body.ADF.Value) || cs.config.Crawl.FollowChildren {
-		childIDs, err := client.GetPageChildIDs(ctx, pageID)
-		if err != nil {
-			// Non-fatal: keep the children recorded by the previous run, if any.
-			fmt.Printf("  [D%d] WARN  %d — child page fetch failed: %v\n", depth, pageID, err)
-			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("child page fetch failed: %v", err)})
-			if previous, ok := cs.previousPages[store.PageKey(host, pageID)]; ok {
-				page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, previousChildRefs(previous, host)...))
-			}
-		} else {
-			page.OutgoingLinks = links.DedupPageRefs(append(page.OutgoingLinks, refsForHost(host, childIDs)...))
-		}
-	}
-
-	if !cs.dryRun {
-		// Convert to Markdown only when a real run needs rendered output.
-		markdown, err := convert.ToMarkdown(fetchedPage.Body.ADF.Value)
-		if err != nil {
-			page.FetchError = fmt.Sprintf("convert failed: %v", err)
-			return &NodeHandlerResult{Page: page, FetchError: page.FetchError}
-		}
-
-		// Prepend page title as H1 only when it is not already present.
-		if !hasLeadingTitleH1(markdown, page.Title) {
-			markdown = fmt.Sprintf("# %s\n\n%s", page.Title, markdown)
-		}
-
-		page.Markdown = markdown + page.Markdown
-	}
-
-	return &NodeHandlerResult{
-		Page:       page,
-		FetchError: page.FetchError,
-	}
+	return results, nil
 }
 
-// processUpdatesNode applies lightweight state classification before deciding whether
-// to reuse prior metadata (clean) or run full processing (dirty).
-func (cs *CrawlSession) processUpdatesNode(ctx context.Context, host string, pageID int64, depth int) *NodeHandlerResult {
-	client := cs.clients.ForHost(host)
-	if client == nil {
-		return cs.processFullNode(ctx, host, pageID, depth)
+func (cs *CrawlSession) onEvent(event confluence.Event) {
+	if event.Kind == "warning" {
+		fmt.Printf("  [D%d] WARN  %d — %s\n", event.Depth, event.PageID, event.Message)
+		events.Emit("warning", map[string]any{"host": event.Host, "page_id": event.PageID, "depth": event.Depth, "message": event.Message})
+
+		return
 	}
 
-	pageIDStr := store.PageKey(host, pageID)
-	previous, exists := cs.previousPages[pageIDStr]
+	depthPrefix := fmt.Sprintf("D%d", event.Depth)
+	pageEvent := map[string]any{"host": event.Host, "page_id": event.PageID, "depth": event.Depth, "title": event.Title}
+	switch event.Status {
+	case confluence.PageFailed:
+		fmt.Printf("  [%s] ERR  %d — %s: %s\n", depthPrefix, event.PageID, event.Title, event.Message)
+		pageEvent["status"] = "error"
+		pageEvent["error"] = event.Message
+	case confluence.PageDeleted:
+		fmt.Printf("  [%s] DEL  %d — %s\n", depthPrefix, event.PageID, event.Title)
+		pageEvent["status"] = "deleted"
+	default:
+		fmt.Printf("  [%s] %d — %s\n", depthPrefix, event.PageID, event.Title)
+		pageEvent["status"] = "fetched"
+	}
+	events.Emit("crawl_page", pageEvent)
+}
 
-	state, err := client.GetPageState(ctx, pageID, cs.config.Attachments.Download)
-	if err != nil {
-		if confluence.IsNotFound(err) {
-			title := ""
-			if exists {
+func (cs *CrawlSession) adapt(ctx context.Context, res *confluence.Result) map[string]*CrawledPage {
+	results := make(map[string]*CrawledPage, len(res.Pages))
+	for key, page := range res.Pages {
+		if page == nil {
+			continue
+		}
+		if adapted := cs.adaptPage(ctx, res, key, page); adapted != nil {
+			results[key] = adapted
+		}
+	}
+
+	return results
+}
+
+func (cs *CrawlSession) adaptPage(ctx context.Context, res *confluence.Result, key string, page *confluence.Page) *CrawledPage {
+	switch page.Status {
+	case confluence.PageDeleted:
+		title := page.Title
+		if title == "" && cs.previousPages != nil {
+			if previous, ok := cs.previousPages[key]; ok {
 				title = previous.Title
 			}
-			return deletedNodeResult(host, pageID, depth, title)
 		}
-		// Conservative fallback: unknown state is treated as dirty.
-		return cs.processFullNode(ctx, host, pageID, depth)
-	}
-	if state != nil && strings.EqualFold(strings.TrimSpace(state.Status), "trashed") {
-		title := state.Title
-		if title == "" && exists {
-			title = previous.Title
+
+		return &CrawledPage{
+			ID: page.ID, Host: page.Host, Title: title, Deleted: true,
+			CrawledAt: time.Now(), Depth: page.Depth,
 		}
-		return deletedNodeResult(host, pageID, depth, title)
-	}
-	if state == nil || strings.TrimSpace(state.Title) == "" {
-		// Conservative fallback for incomplete lightweight state.
-		return cs.processFullNode(ctx, host, pageID, depth)
-	}
-
-	if !exists {
-		return cs.processFullNode(ctx, host, pageID, depth)
-	}
-
-	// Older metadata cannot distinguish content links from previously discovered children.
-	if cs.config.Crawl.FollowChildren && previous.ContentLinks == nil {
-		return cs.processFullNode(ctx, host, pageID, depth)
-	}
-
-	if isDirtyComparedToPrevious(previous, state, cs.config.Attachments.Download) {
-		return cs.processFullNode(ctx, host, pageID, depth)
-	}
-
-	outgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, host)
-	content := parseOutgoingLinkRefs(previous.ContentLinks, host)
-	if cs.config.Crawl.FollowChildren {
-		childIDs, err := client.GetPageChildIDs(ctx, pageID)
-		if err != nil {
-			fmt.Printf("  [D%d] WARN  %d — child page fetch failed: %v\n", depth, pageID, err)
-			events.Emit("warning", map[string]any{"host": host, "page_id": pageID, "depth": depth, "message": fmt.Sprintf("child page fetch failed: %v", err)})
-		} else {
-			outgoing = links.DedupPageRefs(append(append([]store.PageRef{}, content...), refsForHost(host, childIDs)...))
+	case confluence.PageFailed:
+		adapted := &CrawledPage{
+			ID: page.ID, Host: page.Host, Title: page.Title,
+			CrawledAt: page.CrawledAt, Depth: page.Depth,
 		}
+		if page.Err != nil {
+			adapted.FetchError = page.Err.Error()
+		}
+
+		return adapted
+	case confluence.PageUnchanged:
+		return cs.reusedPage(ctx, res, key, page)
+	default:
+		return cs.fetchedPage(ctx, res, page)
 	}
-	cleanPage := &CrawledPage{
-		ID:                  pageID,
-		Host:                host,
+}
+
+func (cs *CrawlSession) reusedPage(ctx context.Context, res *confluence.Result, key string, page *confluence.Page) *CrawledPage {
+	previous, ok := cs.previousPages[key]
+	if !ok {
+		return nil
+	}
+
+	commentWarning := warningWithPrefix(page, "comments fetch failed")
+	commentOK := commentWarning == ""
+	childOK := warningWithPrefix(page, "child page fetch failed") == ""
+
+	body := parseOutgoingLinkRefs(previous.BodyLinks, page.Host)
+	previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
+	previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
+	previousMacro := parseOutgoingLinkRefs(previous.MacroLinks, page.Host)
+
+	commentEdges := differenceRefs(differenceRefs(previousContent, body), previousMacro)
+	macros := cs.resolveMacros(ctx, res, page, previous)
+	macroEdges := macros.refs
+	macroChanged := macros.fingerprint != previous.MacroFingerprint
+	if commentOK {
+		commentEdges = fromSharedRefs(page.Links.Comments)
+	}
+
+	content := dedupRefs(append(append(append([]store.PageRef{}, body...), commentEdges...), macroEdges...))
+	children := cs.reusedChildren(previous, previousContent, previousOutgoing, page, childOK)
+	outgoing := dedupRefs(append(append([]store.PageRef{}, content...), children...))
+
+	fingerprint := previous.CommentsFingerprint
+	commentCount := previous.CommentCount
+	commentError := ""
+	if commentOK {
+		commentCount = len(page.Comments)
+		fingerprint = commentsFingerprint(page.Comments)
+	} else {
+		commentError = commentWarning
+	}
+	commentsChanged := commentOK && (fingerprint != previous.CommentsFingerprint || previous.CommentsFetchError != "")
+	if commentsChanged || macroChanged {
+		// The comments or a dynamic macro result changed since the page was last rendered.
+		return cs.rerenderPage(ctx, page, previous, body, children, macros, commentOK)
+	}
+
+	reused := &CrawledPage{
+		ID:                  page.ID,
+		Host:                page.Host,
 		Title:               previous.Title,
 		Markdown:            previous.StorageFormat,
 		Reused:              true,
 		CanonicalURL:        previous.CanonicalURL,
 		SpaceKey:            previous.SpaceKey,
+		BodyLinks:           body,
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
+		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
 		OutgoingLinks:       outgoing,
 		ContentLinks:        content,
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
 		Version:             previous.Version,
 		SourceURL:           previous.SourceURL,
 		CrawledAt:           previous.CrawledAt,
-		Depth:               depth,
+		Depth:               page.Depth,
+		CommentCount:        commentCount,
+		CommentFetchError:   commentError,
+		CommentsFingerprint: fingerprint,
 		AttachmentSignature: previous.AttachmentSignature,
 		CreatedByID:         previous.CreatedByID,
 		CreatedByName:       previous.CreatedByName,
@@ -567,83 +301,464 @@ func (cs *CrawlSession) processUpdatesNode(ctx context.Context, host string, pag
 		ParentID:            previous.ConfluenceParentID,
 	}
 	if !previous.CreatedAt.IsZero() {
-		cleanPage.CreatedAt = previous.CreatedAt.Format(time.RFC3339)
+		reused.CreatedAt = previous.CreatedAt.Format(time.RFC3339)
 	}
 	if !previous.LastModifiedAt.IsZero() {
-		cleanPage.LastModifiedAt = previous.LastModifiedAt.Format(time.RFC3339)
+		reused.LastModifiedAt = previous.LastModifiedAt.Format(time.RFC3339)
 	}
-	if cs.config.Attachments.Download && strings.TrimSpace(state.AttachmentSignature) != "" {
-		cleanPage.AttachmentSignature = state.AttachmentSignature
+	if cs.config.Attachments.Download && strings.TrimSpace(page.AttachmentSignature) != "" {
+		reused.AttachmentSignature = page.AttachmentSignature
 	}
 
-	return &NodeHandlerResult{Page: cleanPage}
+	return reused
 }
 
-func deletedNodeResult(host string, pageID int64, depth int, title string) *NodeHandlerResult {
-	page := &CrawledPage{
-		ID:        pageID,
-		Host:      host,
-		Title:     title,
-		Deleted:   true,
-		CrawledAt: time.Now(),
-		Depth:     depth,
+// reusedChildren returns the child edges of an unchanged page: refreshed when the crawl listed
+// them, the previous ones when a required listing failed, and none when child following is
+// disabled without a children macro.
+func (cs *CrawlSession) reusedChildren(previous store.PageRecord, previousContent, previousOutgoing []store.PageRef, page *confluence.Page, childOK bool) []store.PageRef {
+	if !cs.config.Crawl.FollowChildren && !previous.ChildrenMacro {
+		return nil
 	}
-	return &NodeHandlerResult{
-		Page:    page,
-		Deleted: true,
+	if childOK {
+		return fromSharedRefs(page.Links.Children)
 	}
+
+	return previousChildRefs(previousOutgoing, previousContent)
 }
 
-func isDirtyComparedToPrevious(previous store.PageRecord, current *confluence.PageStateData, includeAttachments bool) bool {
-	if current == nil {
-		return true
+// rerenderPage classifies an unchanged page whose comments or macro results changed as a
+// rerender: the real run fetches the body and renders it, the dry run reports the same
+// classification without writing. Comments the crawl could not refresh are fetched here, and a
+// failure keeps the previous artifact for the next attempt.
+func (cs *CrawlSession) rerenderPage(ctx context.Context, page *confluence.Page, previous store.PageRecord, body, children []store.PageRef, macros macroRender, commentOK bool) *CrawledPage {
+	rendered := &CrawledPage{
+		ID:                  page.ID,
+		Host:                page.Host,
+		Title:               previous.Title,
+		CanonicalURL:        previous.CanonicalURL,
+		SpaceKey:            previous.SpaceKey,
+		BodyLinks:           body,
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
+		LinkHosts:           append([]string{}, cs.clients.AllowedHosts()...),
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
+		Version:             previous.Version,
+		SourceURL:           previous.SourceURL,
+		CrawledAt:           time.Now(),
+		Depth:               page.Depth,
+		CommentCount:        previous.CommentCount,
+		CommentsFingerprint: previous.CommentsFingerprint,
+		CreatedByID:         previous.CreatedByID,
+		CreatedByName:       previous.CreatedByName,
+		LastModifiedByID:    previous.LastModifiedByID,
+		LastModifiedByName:  previous.LastModifiedByName,
+		ParentID:            previous.ConfluenceParentID,
+		AttachmentSignature: previous.AttachmentSignature,
 	}
-	if previous.Version != current.Version {
-		return true
+	if !previous.CreatedAt.IsZero() {
+		rendered.CreatedAt = previous.CreatedAt.Format(time.RFC3339)
 	}
-	if previous.Title != current.Title {
-		return true
+	if !previous.LastModifiedAt.IsZero() {
+		rendered.LastModifiedAt = previous.LastModifiedAt.Format(time.RFC3339)
 	}
-	if includeAttachments {
-		if strings.TrimSpace(previous.AttachmentSignature) == "" {
-			return true
+
+	client := cs.clients.ForHost(page.Host)
+	if client == nil {
+		rendered.FetchError = fmt.Sprintf("no client for host %q", page.Host)
+
+		return rendered
+	}
+	comments := page.Comments
+	if !commentOK {
+		fetchedComments, err := client.GetPageComments(ctx, page.ID)
+		if err != nil {
+			rendered.FetchError = fmt.Sprintf("comments fetch failed: %v", err)
+
+			return rendered
 		}
-		if previous.AttachmentSignature != current.AttachmentSignature {
-			return true
-		}
+		comments = fetchedComments
 	}
-	return false
+	rendered.setCommentLinks(comments, children)
+	rendered.Comments = comments
+	rendered.CommentCount = len(comments)
+	rendered.CommentsFingerprint = commentsFingerprint(comments)
+	if cs.config.Attachments.Download {
+		attachments, err := client.GetPageAttachments(ctx, page.ID)
+		if err != nil {
+			if cs.dryRun {
+				rendered.AttachmentFetchError = fmt.Sprintf("attachments fetch failed: %v", err)
+			} else {
+				rendered.FetchError = fmt.Sprintf("attachments fetch failed: %v", err)
+
+				return rendered
+			}
+		} else {
+			rendered.Attachments = attachments
+			rendered.AttachmentSignature = confluence.ComputeAttachmentSignature(attachments)
+		}
+	} else {
+		rendered.AttachmentSignature = ""
+	}
+	if cs.dryRun {
+		return rendered
+	}
+
+	fetched, err := client.GetPageByID(ctx, page.ID, cs.seedSpaceKey)
+	if err != nil {
+		rendered.FetchError = fmt.Sprintf("fetch failed: %v", err)
+
+		return rendered
+	}
+	if fetched.Version.Number != previous.Version || !strings.EqualFold(strings.TrimSpace(fetched.Title), strings.TrimSpace(previous.Title)) {
+		rendered.FetchError = "page changed during refresh; retry next run"
+
+		return rendered
+	}
+	markdown, err := convert.ToMarkdown(fetched.Body.ADF.Value)
+	if err != nil {
+		rendered.FetchError = fmt.Sprintf("convert failed: %v", err)
+
+		return rendered
+	}
+	if !hasLeadingTitleH1(markdown, previous.Title) {
+		markdown = fmt.Sprintf("# %s\n\n%s", previous.Title, markdown)
+	}
+	rendered.Markdown = markdown
+	rendered.Markdown += macros.markdown
+
+	return rendered
 }
 
-// previousChildRefs returns the child pages recorded for a page: its outgoing
-// links minus its content links. Metadata without content links cannot separate
-// the two, so all outgoing links are returned.
-func previousChildRefs(previous store.PageRecord, host string) []store.PageRef {
-	outgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, host)
-	if previous.ContentLinks == nil {
-		return outgoing
+func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result, page *confluence.Page) *CrawledPage {
+	macros := cs.resolveMacros(ctx, res, page, cs.previousPages[store.PageKey(page.Host, page.ID)])
+	links := page.Links
+	links.Macro = toSharedRefs(macros.refs)
+	adapted := &CrawledPage{
+		ID:                  page.ID,
+		Host:                page.Host,
+		Title:               page.Title,
+		Version:             page.Version,
+		SourceURL:           page.SourceURL,
+		CanonicalURL:        page.CanonicalURL,
+		SpaceKey:            page.SpaceKey,
+		Depth:               page.Depth,
+		CrawledAt:           page.CrawledAt,
+		Comments:            page.Comments,
+		CommentCount:        page.CommentCount,
+		Attachments:         page.Attachments,
+		AttachmentSignature: page.AttachmentSignature,
+		CreatedAt:           page.CreatedAt,
+		LastModifiedAt:      page.LastModifiedAt,
+		CreatedByID:         page.AuthorID,
+		CreatedByName:       page.AuthorName,
+		LastModifiedByID:    page.VersionAuthorID,
+		LastModifiedByName:  page.VersionAuthorName,
+		ParentID:            page.ParentID,
+		BodyLinks:           fromSharedRefs(page.Links.Content),
+		MacroLinks:          macros.refs,
+		MacroResults:        macros.results,
+		MacroFingerprint:    macros.fingerprint,
+		LinkHosts:           append([]string{}, page.LinkHosts...),
+		OutgoingLinks:       fromSharedRefs(links.All()),
+		ContentLinks:        contentLinks(links),
+		MacroCQLs:           page.MacroCQLs,
+		ChildrenMacro:       page.ChildrenMacro,
+		CommentsFingerprint: commentsFingerprint(page.Comments),
 	}
-	content := make(map[store.PageRef]bool, len(previous.ContentLinks))
-	for _, ref := range parseOutgoingLinkRefs(previous.ContentLinks, host) {
-		content[ref] = true
+	if warning := warningWithPrefix(page, "comments fetch failed"); warning != "" {
+		adapted.CommentFetchError = warning
 	}
-	children := make([]store.PageRef, 0, len(outgoing))
-	for _, ref := range outgoing {
-		if !content[ref] {
-			children = append(children, ref)
+	if warning := warningWithPrefix(page, "attachments fetch failed"); warning != "" {
+		adapted.AttachmentFetchError = warning
+	}
+	if warningWithPrefix(page, "child page fetch failed") != "" {
+		// Keep the child pages the previous run recorded when the listing failed.
+		if previous, ok := cs.previousPages[store.PageKey(page.Host, page.ID)]; ok && previous.ContentLinks != nil {
+			previousOutgoing := parseOutgoingLinkRefs(previous.OutgoingLinks, page.Host)
+			previousContent := parseOutgoingLinkRefs(previous.ContentLinks, page.Host)
+			adapted.OutgoingLinks = dedupRefs(append(adapted.OutgoingLinks, previousChildRefs(previousOutgoing, previousContent)...))
 		}
 	}
-	return children
+
+	if cs.dryRun {
+		return adapted
+	}
+
+	markdown, err := convert.ToMarkdown(page.Body)
+	if err != nil {
+		adapted.FetchError = fmt.Sprintf("convert failed: %v", err)
+
+		return adapted
+	}
+	if !hasLeadingTitleH1(markdown, adapted.Title) {
+		markdown = fmt.Sprintf("# %s\n\n%s", adapted.Title, markdown)
+	}
+	adapted.Markdown = markdown
+	adapted.Markdown += macros.markdown
+
+	return adapted
 }
 
-func refsForHost(host string, ids []int64) []store.PageRef {
-	refs := make([]store.PageRef, 0, len(ids))
-	for _, id := range ids {
-		if id > 0 {
-			refs = append(refs, store.PageRef{Host: host, ID: id})
+func (p *CrawledPage) setCommentLinks(comments []confluence.CommentData, children []store.PageRef) {
+	content := append([]store.PageRef{}, p.BodyLinks...)
+	for _, comment := range comments {
+		refs, _ := confluence.ExtractPageIDsFromADFWithStats(comment.Body, p.Host, p.LinkHosts)
+		content = append(content, fromSharedRefs(refs)...)
+	}
+	p.ContentLinks = dedupRefs(append(content, p.MacroLinks...))
+	p.OutgoingLinks = dedupRefs(append(p.ContentLinks, children...))
+}
+
+type macroRender struct {
+	refs                  []store.PageRef
+	results               map[string][]int64
+	markdown, fingerprint string
+}
+
+// The connector exposes only the union. Keep separate baselines for multi-query pages.
+func queryMacros(ctx context.Context, page *confluence.Page, previous store.PageRecord, search func(context.Context, string) ([]int64, error)) (macroRender, []string) {
+	m := macroRender{}
+	if len(page.MacroCQLs) == 1 {
+		m.refs = fromSharedRefs(page.Links.Macro)
+		if warningWithPrefix(page, "contentbylabel query failed") != "" {
+			m.refs = previousQueryRefs(page.Host, page.MacroCQLs[0], previous)
 		}
+		return m, nil
+	}
+	m.results = make(map[string][]int64)
+	var failures []string
+	for _, query := range page.MacroCQLs {
+		ids, err := search(ctx, query)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("contentbylabel query on page %d of %s failed: %v", page.ID, page.Host, err))
+			ids = nil
+			for _, ref := range previousQueryRefs(page.Host, query, previous) {
+				ids = append(ids, ref.ID)
+			}
+		}
+		m.results[query] = ids
+		for _, id := range ids {
+			m.refs = append(m.refs, store.PageRef{Host: page.Host, ID: id})
+		}
+	}
+	m.refs = dedupRefs(m.refs)
+	return m, failures
+}
+
+func previousQueryRefs(host, query string, previous store.PageRecord) []store.PageRef {
+	if len(previous.MacroCQLs) == 1 && previous.MacroCQLs[0] == query {
+		return parseOutgoingLinkRefs(previous.MacroLinks, host)
+	}
+	var refs []store.PageRef
+	for _, id := range previous.MacroResults[query] {
+		refs = append(refs, store.PageRef{Host: host, ID: id})
 	}
 	return refs
+}
+
+func (cs *CrawlSession) resolveMacros(ctx context.Context, res *confluence.Result, page *confluence.Page, previous store.PageRecord) macroRender {
+	if len(page.MacroCQLs) == 0 {
+		return macroRender{}
+	}
+	client := cs.clients.ForHost(page.Host)
+	m, failures := queryMacros(ctx, page, previous, client.SearchPagesByCQL)
+	if len(failures) > 0 {
+		cs.incomplete = true
+		cs.incompleteReasons = append(cs.incompleteReasons, failures...)
+	}
+	m.refs = withoutDeletedPages(m.refs, res)
+	var buf strings.Builder
+	buf.WriteString("\n\n## Related pages\n\n")
+	digest := sha256.New()
+	siteBase := "https://" + page.Host
+	for _, ref := range toSharedRefs(m.refs) {
+		title := cs.macroTargetTitle(ctx, res, client, ref)
+		_, _ = fmt.Fprintf(digest, "%d:%q\n", ref.ID, title)
+		fmt.Fprintf(&buf, "- [%s](%s/wiki/pages/viewpage.action?pageId=%d)\n", title, siteBase, ref.ID)
+	}
+	m.markdown = buf.String()
+	m.fingerprint = hex.EncodeToString(digest.Sum(nil))
+	return m
+}
+
+// macroTargetTitle resolves a Related pages title from the crawl result first, then once per
+// run from the API.
+func (cs *CrawlSession) macroTargetTitle(ctx context.Context, res *confluence.Result, client *confluence.Client, ref confluence.PageRef) string {
+	key := ref.Key()
+	if target := res.Pages[key]; target != nil && target.Title != "" {
+		return target.Title
+	}
+	if title := cs.titleCache[key]; title != "" {
+		return title
+	}
+	if title, err := client.GetPageTitleByID(ctx, int(ref.ID)); err == nil && title != "" {
+		cs.titleCache[key] = title
+
+		return title
+	}
+
+	return strconv.FormatInt(ref.ID, 10)
+}
+
+func warningWithPrefix(page *confluence.Page, prefix string) string {
+	for _, warning := range page.Warnings {
+		if strings.HasPrefix(warning, prefix) {
+			return warning
+		}
+	}
+
+	return ""
+}
+
+// contentLinks is the page's outgoing links without child pages: body, comment and macro links.
+func contentLinks(set confluence.LinkSet) []store.PageRef {
+	all := make([]confluence.PageRef, 0, len(set.Content)+len(set.Comments)+len(set.Macro))
+	all = append(all, set.Content...)
+	all = append(all, set.Comments...)
+	all = append(all, set.Macro...)
+
+	return fromSharedRefs(confluence.DedupPageRefs(all))
+}
+
+func (cs *CrawlSession) previousForShared() map[string]confluence.Previous {
+	hosts := cs.clients.AllowedHosts()
+	out := make(map[string]confluence.Previous, len(cs.previousPages))
+	for key, record := range cs.previousPages {
+		// A record without the per-source link fields, or whose body links were extracted for
+		// another host scope, cannot be reused: the shared crawler takes the page's outgoing
+		// body links from it.
+		if record.ContentLinks == nil || record.BodyLinks == nil || record.MacroLinks == nil || record.LinkHosts == nil {
+			continue
+		}
+		if !sameHostSet(record.LinkHosts, hosts) {
+			continue
+		}
+		host := record.Host
+		if host == "" {
+			if idx := strings.LastIndex(key, "/"); idx > 0 {
+				host = key[:idx]
+			}
+		}
+		out[key] = confluence.Previous{
+			Title:               record.Title,
+			Version:             record.Version,
+			AttachmentSignature: record.AttachmentSignature,
+			ContentLinks:        toSharedRefs(parseOutgoingLinkRefs(record.BodyLinks, host)),
+			MacroCQLs:           record.MacroCQLs,
+			ChildrenMacro:       record.ChildrenMacro,
+			LinkHosts:           hosts,
+		}
+	}
+
+	return out
+}
+
+func statsOf(results map[string]*CrawledPage) CrawlStats {
+	depthDist := make(map[int]int)
+	linkCount := 0
+	targets := make(map[string]struct{})
+	for _, page := range results {
+		depthDist[page.Depth]++
+		linkCount += len(page.OutgoingLinks)
+		for _, target := range page.OutgoingLinks {
+			targets[target.Key()] = struct{}{}
+		}
+	}
+
+	return CrawlStats{
+		TotalPages:            len(results),
+		TotalLinks:            linkCount,
+		UniqueInternalTargets: len(targets),
+		DepthDistribution:     depthDist,
+	}
+}
+
+// previousChildRefs are the outgoing refs that were not content refs: the child pages the
+// previous run recorded.
+func previousChildRefs(outgoing, content []store.PageRef) []store.PageRef {
+	return differenceRefs(outgoing, content)
+}
+
+// differenceRefs are the refs of a that are not in b, in a order.
+func differenceRefs(refs, exclude []store.PageRef) []store.PageRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	excluded := make(map[string]bool, len(exclude))
+	for _, ref := range exclude {
+		excluded[ref.Key()] = true
+	}
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		if !excluded[ref.Key()] {
+			out = append(out, ref)
+		}
+	}
+
+	return out
+}
+
+// sameHostSet reports whether both slices name the same set of hosts.
+func sameHostSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	hosts := make(map[string]bool, len(a))
+	for _, host := range a {
+		hosts[host] = true
+	}
+	for _, host := range b {
+		if !hosts[host] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// withoutDeletedPages drops references to pages the crawl confirmed deleted: the pipeline
+// removes them from the stored links anyway.
+func withoutDeletedPages(refs []store.PageRef, res *confluence.Result) []store.PageRef {
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		if target := res.Pages[ref.Key()]; target != nil && target.Status == confluence.PageDeleted {
+			continue
+		}
+		out = append(out, ref)
+	}
+
+	return out
+}
+
+// commentsFingerprint is a digest of the comments as they are rendered.
+func commentsFingerprint(comments []confluence.CommentData) string {
+	if len(comments) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(convert.CommentsToMarkdown(comments)))
+
+	return hex.EncodeToString(sum[:])
+}
+
+func toSharedRefs(refs []store.PageRef) []confluence.PageRef {
+	out := make([]confluence.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, confluence.PageRef{Host: ref.Host, ID: ref.ID})
+	}
+
+	return out
+}
+
+func fromSharedRefs(refs []confluence.PageRef) []store.PageRef {
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		out = append(out, store.PageRef{Host: ref.Host, ID: ref.ID})
+	}
+
+	return out
 }
 
 func parseOutgoingLinkRefs(ids []string, defaultHost string) []store.PageRef {
@@ -668,7 +783,23 @@ func parseOutgoingLinkRefs(ids []string, defaultHost string) []store.PageRef {
 		}
 		out = append(out, store.PageRef{Host: host, ID: id})
 	}
-	return links.DedupPageRefs(out)
+
+	return dedupRefs(out)
+}
+
+func dedupRefs(refs []store.PageRef) []store.PageRef {
+	seen := make(map[string]bool, len(refs))
+	out := make([]store.PageRef, 0, len(refs))
+	for _, ref := range refs {
+		key := ref.Key()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, ref)
+	}
+
+	return out
 }
 
 func hasLeadingTitleH1(markdown, title string) bool {
@@ -689,74 +820,6 @@ func hasLeadingTitleH1(markdown, title string) bool {
 	}
 
 	firstTitle := strings.TrimSpace(strings.TrimPrefix(first, "# "))
+
 	return strings.EqualFold(firstTitle, title)
-}
-
-// enqueueChildren adds extracted child pages to the queue
-func (cs *CrawlSession) enqueueChildren(parentDepth int, children []store.PageRef) {
-	childDepth := parentDepth + 1
-
-	cs.mu.Lock()
-	defer cs.mu.Unlock()
-
-	for _, child := range children {
-		key := child.Key()
-		if !cs.visited[key] {
-			cs.visited[key] = true
-			cs.pendingWork.Add(1)
-			select {
-			case cs.queue <- queueItem{host: child.Host, pageID: child.ID, depth: childDepth}:
-			default:
-				// Queue is saturated: track and fail loud later instead of silently losing pages.
-				cs.enqueueDrops++
-				if len(cs.enqueueDropSample) < maxQueueDropSamples {
-					cs.enqueueDropSample = append(cs.enqueueDropSample, queueDropSample{
-						PageID: child.ID,
-						Depth:  childDepth,
-					})
-				}
-				cs.pendingWork.Done()
-			}
-		}
-	}
-}
-
-// CrawlStats is the typed snapshot of a crawl's counters and depth spread.
-type CrawlStats struct {
-	TotalPages            int
-	TotalLinks            int
-	UniqueInternalTargets int
-	ExternalLinksSkipped  int
-	QueueDrops            int
-	QueueDropSampleCount  int
-	DepthDistribution     map[int]int
-}
-
-// Stats returns crawl statistics
-func (cs *CrawlSession) Stats() CrawlStats {
-	cs.mu.RLock()
-	defer cs.mu.RUnlock()
-
-	depthDist := make(map[int]int)
-	linkCount := 0
-	uniqueInternalTargets := make(map[string]struct{})
-	externalSkipped := 0
-	for _, page := range cs.results {
-		depthDist[page.Depth]++
-		linkCount += len(page.OutgoingLinks)
-		for _, target := range page.OutgoingLinks {
-			uniqueInternalTargets[target.Key()] = struct{}{}
-		}
-		externalSkipped += page.ExternalLinksSkipped
-	}
-
-	return CrawlStats{
-		TotalPages:            len(cs.results),
-		TotalLinks:            linkCount,
-		UniqueInternalTargets: len(uniqueInternalTargets),
-		ExternalLinksSkipped:  externalSkipped,
-		QueueDrops:            cs.enqueueDrops,
-		QueueDropSampleCount:  len(cs.enqueueDropSample),
-		DepthDistribution:     depthDist,
-	}
 }

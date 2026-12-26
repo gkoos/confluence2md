@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/confluence"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/store"
+	"github.com/gkoos/eris-connectors/confluence"
 )
 
 func TestClearDirectoryContents_RejectsUnsafePath(t *testing.T) {
@@ -118,7 +118,7 @@ func TestPruneMetadataToCrawledSet_RemovesUnreachableRecords(t *testing.T) {
 		keptKey: {ID: 1, Host: host},
 	}
 
-	pruneMetadataToCrawledSet(pages, results)
+	pruneMetadataToCrawledSet(pages, results, false)
 
 	if len(pages) != 1 {
 		t.Fatalf("expected 1 page after prune, got %d", len(pages))
@@ -131,6 +131,86 @@ func TestPruneMetadataToCrawledSet_RemovesUnreachableRecords(t *testing.T) {
 	}
 	if _, ok := pages[samePageIDOtherHostKey]; ok {
 		t.Fatalf("expected page %q (same numeric ID, different host) to be removed", samePageIDOtherHostKey)
+	}
+}
+
+func TestPruneMetadataToCrawledSet_KeepsUnreachablePagesWhenDiscoveryIsIncomplete(t *testing.T) {
+	const host = "company1.atlassian.net"
+
+	keptKey := store.PageKey(host, 1)
+	unreachableKey := store.PageKey(host, 2)
+	deletedKey := store.PageKey(host, 3)
+
+	pages := map[string]store.PageRecord{
+		keptKey:        {ID: keptKey, Host: host},
+		unreachableKey: {ID: unreachableKey, Host: host},
+		deletedKey:     {ID: deletedKey, Host: host},
+	}
+	results := map[string]*crawl.CrawledPage{
+		keptKey:    {ID: 1, Host: host},
+		deletedKey: {ID: 3, Host: host, Deleted: true},
+	}
+
+	pruneMetadataToCrawledSet(pages, results, true)
+
+	if len(pages) != 2 {
+		t.Fatalf("expected 2 pages after prune, got %d", len(pages))
+	}
+	if _, ok := pages[unreachableKey]; !ok {
+		t.Fatalf("expected unreached page %q to be kept while discovery is incomplete", unreachableKey)
+	}
+	if _, ok := pages[deletedKey]; ok {
+		t.Fatalf("expected confirmed deletion %q to be removed anyway", deletedKey)
+	}
+}
+
+func TestSortedCrawlResultsOrdersByHostThenPageID(t *testing.T) {
+	results := map[string]*crawl.CrawledPage{
+		"b.atlassian.net/2":  {ID: 2, Host: "b.atlassian.net"},
+		"a.atlassian.net/10": {ID: 10, Host: "a.atlassian.net"},
+		"a.atlassian.net/2":  {ID: 2, Host: "a.atlassian.net"},
+		"a.atlassian.net/1":  {ID: 1, Host: "a.atlassian.net"},
+	}
+
+	got := make([]string, 0, len(results))
+	for _, page := range sortedCrawlResults(results) {
+		got = append(got, store.PageKey(page.Host, page.ID))
+	}
+	want := []string{"a.atlassian.net/1", "a.atlassian.net/2", "b.atlassian.net/2", "a.atlassian.net/10"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}
+
+func TestPruneDeletedLinksFromRetainedRecords(t *testing.T) {
+	const host = "company1.atlassian.net"
+	key := store.PageKey(host, 1)
+	deleted := store.PageKey(host, 2)
+
+	outgoing := []string{key, deleted}
+	pages := map[string]store.PageRecord{
+		key: {
+			ID:            key,
+			Host:          host,
+			OutgoingLinks: outgoing,
+			ContentLinks:  outgoing,
+			BodyLinks:     outgoing,
+		},
+	}
+
+	pruneDeletedLinksFromRetainedRecords(pages, map[string]struct{}{deleted: {}})
+
+	record := pages[key]
+	for name, ids := range map[string][]string{"outgoing": record.OutgoingLinks, "content": record.ContentLinks} {
+		if len(ids) != 1 || ids[0] != key {
+			t.Fatalf("%s links = %v, want only the kept page", name, ids)
+		}
+	}
+	if len(record.BodyLinks) != 2 {
+		t.Fatalf("body links = %v, want the cached body links kept for rediscovery", record.BodyLinks)
+	}
+	if len(outgoing) != 2 {
+		t.Fatal("the shared slice must not be mutated")
 	}
 }
 

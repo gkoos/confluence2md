@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 func printConfigSummary(cfg *config.Config) {
@@ -85,7 +85,7 @@ func resolveConfluenceAuth(parent context.Context, cfg *config.Config) (*conflue
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
 
-	auth, err := confluenceclient.ResolveAuth(ctx, cfg)
+	auth, err := confluenceclient.ResolveAuth(ctx, authOptionsFromConfig(cfg))
 	if err != nil {
 		err = fmt.Errorf("confluence credential validation failed: %w", err)
 		if confluenceclient.IsAuthFailure(err) {
@@ -96,6 +96,21 @@ func resolveConfluenceAuth(parent context.Context, cfg *config.Config) (*conflue
 
 	fmt.Println("Confluence API access check passed.")
 	return auth, nil
+}
+
+// authOptionsFromConfig translates the crawler configuration into the shared
+// credential-resolution inputs.
+func authOptionsFromConfig(cfg *config.Config) confluenceclient.AuthOptions {
+	return confluenceclient.AuthOptions{
+		Seeds:        cfg.Crawl.Seeds,
+		Username:     cfg.Confluence.Username,
+		Token:        cfg.Confluence.Token,
+		AuthMode:     cfg.Confluence.AuthMode,
+		CloudID:      cfg.Confluence.CloudID,
+		Retry:        confluenceclient.RetryConfig{MaxAttempts: cfg.Retry.MaxAttempts, InitialBackoffMS: cfg.Retry.InitialBackoffMS},
+		RateLimitRPM: cfg.Crawl.RateLimitRPM,
+		Concurrency:  cfg.Crawl.Concurrency,
+	}
 }
 
 // extractSpaceKeyFromSeed extracts the alphanumeric space key (e.g., "SFD", "DS")

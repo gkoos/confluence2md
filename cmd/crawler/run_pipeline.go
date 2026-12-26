@@ -5,16 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	confluenceclient "github.com/gkoos/confluence2md/internal/confluence"
 	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/events"
 	"github.com/gkoos/confluence2md/internal/links"
 	"github.com/gkoos/confluence2md/internal/store"
+	confluenceclient "github.com/gkoos/eris-connectors/confluence"
 )
 
 type runContext struct {
@@ -145,6 +146,14 @@ func executeTraversal(ctx context.Context, rc *runContext) error {
 	}
 	rc.crawlResults = crawlResults
 
+	if rc.crawler.Incomplete() {
+		fmt.Printf("\nWARN: discovery is incomplete; pages not reached in this run are kept\n")
+		for _, reason := range rc.crawler.IncompleteReasons() {
+			fmt.Printf("  - %s\n", reason)
+		}
+		events.Emit("warning", map[string]any{"message": "crawl discovery is incomplete", "reasons": rc.crawler.IncompleteReasons()})
+	}
+
 	if rc.dryRun {
 		fmt.Printf("\nProcessing %d crawled pages (dry-run, no writes)...\n", len(crawlResults))
 	} else {
@@ -157,7 +166,7 @@ func processTraversalResults(ctx context.Context, rc *runContext, metrics *runMe
 	deletedPageIDs := collectDeletedPageIDs(rc.crawlResults)
 	pruneDeletedOutgoingLinks(rc.crawlResults, deletedPageIDs)
 
-	for _, crawledPage := range rc.crawlResults {
+	for _, crawledPage := range sortedCrawlResults(rc.crawlResults) {
 		// Stop before writing more pages once cancelled; the rest would only fail.
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("processing stopped: %w", err)
@@ -183,6 +192,37 @@ func processTraversalResults(ctx context.Context, rc *runContext, metrics *runMe
 	}
 
 	return nil
+}
+
+// sortedCrawlResults is the crawl result in a deterministic order: page ID, then host.
+func sortedCrawlResults(results map[string]*crawl.CrawledPage) []*crawl.CrawledPage {
+	keys := make([]string, 0, len(results))
+	for key := range results {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		left, right := results[keys[i]], results[keys[j]]
+		if left == nil || right == nil {
+			return keys[i] < keys[j]
+		}
+		if left.ID != right.ID {
+			return left.ID < right.ID
+		}
+		if left.Host != right.Host {
+			return left.Host < right.Host
+		}
+
+		return keys[i] < keys[j]
+	})
+
+	pages := make([]*crawl.CrawledPage, 0, len(keys))
+	for _, key := range keys {
+		if page := results[key]; page != nil {
+			pages = append(pages, page)
+		}
+	}
+
+	return pages
 }
 
 func collectDeletedPageIDs(crawlResults map[string]*crawl.CrawledPage) map[string]struct{} {
@@ -252,7 +292,24 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 		// Keep nil for older metadata so the next run still knows it lacks content links.
 		record.ContentLinks = pageRefsToStringIDs(crawledPage.ContentLinks)
 	}
+	record.BodyLinks = pageRefsToStringIDs(crawledPage.BodyLinks)
+	record.MacroLinks = pageRefsToStringIDs(crawledPage.MacroLinks)
+	record.LinkHosts = crawledPage.LinkHosts
+	record.MacroResults = crawledPage.MacroResults
+	record.MacroFingerprint = crawledPage.MacroFingerprint
+	record.MacroCQLs = crawledPage.MacroCQLs
+	record.ChildrenMacro = crawledPage.ChildrenMacro
+	record.CommentsFingerprint = crawledPage.CommentsFingerprint
 	record.IncomingLinks = []string{}
+	record.CommentCount = crawledPage.CommentCount
+	record.CommentsFetchError = crawledPage.CommentFetchError
+	record.CommentsLastFetched = time.Now().UTC()
+	if crawledPage.CommentFetchError != "" {
+		logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.CommentFetchError)
+		metrics.commentFetchFailures++
+	} else {
+		metrics.totalCommentsFetched += crawledPage.CommentCount
+	}
 	if strings.TrimSpace(crawledPage.AttachmentSignature) != "" {
 		record.AttachmentSignature = crawledPage.AttachmentSignature
 	}
@@ -311,10 +368,19 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		if crawledPage.AttachmentFetchError != "" {
 			logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.AttachmentFetchError)
 		}
+		previous, hasPrevious := rc.previousPages[pageIDStr]
+		preview := previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
+		reuseAttachments := hasPrevious &&
+			previous.AttachmentSignature == crawledPage.AttachmentSignature &&
+			previewSaved(preview, previous.Attachments) &&
+			attachmentsPresent(rc.cfg.Output.Dir, previous.Attachments)
 		var results []store.AttachmentResult
-		if rc.dryRun {
-			results = previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
-		} else {
+		switch {
+		case reuseAttachments:
+			results = preview
+		case rc.dryRun:
+			results = preview
+		default:
 			results = store.DownloadPageAttachments(ctx, rc.cfg.Output.Dir, pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB, rc.clientFor(crawledPage.Host))
 		}
 		for _, r := range results {
@@ -322,6 +388,10 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 				logPageAttachmentWarning(crawledPage.Host, pageID, r.Error)
 			} else if r.Filename != "" {
 				savedAttachments = append(savedAttachments, r.Filename)
+				if reuseAttachments {
+					metrics.attachmentsReused++
+					continue
+				}
 				metrics.attachmentsDownloaded++
 				artifactPath := filepath.ToSlash(filepath.Join("attachments", r.Filename))
 				recordManagedArtifact(metrics, rc.oldManagedArtifacts, artifactPath)
@@ -340,6 +410,12 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	if !rc.dryRun {
 		commentsMD := convert.CommentsToMarkdown(crawledPage.Comments)
 		if commentsMD != "" {
+			absolute, err := absolutizeConfluenceLinks(commentsMD, "https://"+crawledPage.Host)
+			if err != nil {
+				logPageWithLevel("WARN", crawledPage.Host, pageID, "absolutize comment links failed: %v", err)
+			} else {
+				commentsMD = absolute
+			}
 			markdown = strings.TrimRight(markdown, "\n") + "\n\n" + commentsMD + "\n"
 		}
 	}
@@ -358,6 +434,14 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		Depth:               crawledPage.Depth,
 		OutgoingLinks:       pageRefsToStringIDs(crawledPage.OutgoingLinks),
 		ContentLinks:        pageRefsToStringIDs(crawledPage.ContentLinks),
+		BodyLinks:           pageRefsToStringIDs(crawledPage.BodyLinks),
+		MacroLinks:          pageRefsToStringIDs(crawledPage.MacroLinks),
+		LinkHosts:           crawledPage.LinkHosts,
+		MacroResults:        crawledPage.MacroResults,
+		MacroFingerprint:    crawledPage.MacroFingerprint,
+		MacroCQLs:           crawledPage.MacroCQLs,
+		ChildrenMacro:       crawledPage.ChildrenMacro,
+		CommentsFingerprint: crawledPage.CommentsFingerprint,
 		IncomingLinks:       []string{},
 		Attachments:         savedAttachments,
 		AttachmentSignature: crawledPage.AttachmentSignature,
@@ -407,6 +491,43 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	}
 	metrics.successCount++
 	return nil
+}
+
+// previewSaved reports whether every attachment the preview would save was saved by the
+// previous run.
+func previewSaved(preview []store.AttachmentResult, saved []string) bool {
+	savedSet := make(map[string]bool, len(saved))
+	for _, filename := range saved {
+		savedSet[strings.TrimSpace(filename)] = true
+	}
+	for _, result := range preview {
+		if result.Error != nil || result.Filename == "" {
+			continue
+		}
+		if !savedSet[result.Filename] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// attachmentsPresent reports whether every recorded attachment file still exists.
+func attachmentsPresent(outputDir string, filenames []string) bool {
+	if len(filenames) == 0 {
+		return false
+	}
+	for _, filename := range filenames {
+		filename = strings.TrimSpace(filename)
+		if filename == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, "attachments", filename)); err != nil {
+			return false
+		}
+	}
+
+	return true
 }
 
 func reusedPageArtifactMissing(outputDir string, record store.PageRecord) bool {
@@ -462,9 +583,15 @@ func logPageAttachmentWarning(host string, pageID int64, err error) {
 }
 
 func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error) {
+	incomplete := rc.crawler.Incomplete()
+	deletedPageIDs := collectDeletedPageIDs(rc.crawlResults)
+
 	if rc.dryRun {
 		pagesPreview := snapshotPageRecords(rc.writer.GetPages())
-		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults)
+		pruneMetadataToCrawledSet(pagesPreview, rc.crawlResults, incomplete)
+		if incomplete {
+			pruneDeletedLinksFromRetainedRecords(pagesPreview, deletedPageIDs)
+		}
 		rebuildIncomingLinks(pagesPreview)
 
 		reconcileStats, err := reconcileManagedArtifacts(rc.cfg.Output.Dir, rc.previousPages, pagesPreview, true)
@@ -478,7 +605,10 @@ func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error
 		}, nil
 	}
 
-	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults)
+	pruneMetadataToCrawledSet(rc.writer.GetPages(), rc.crawlResults, incomplete)
+	if incomplete {
+		pruneDeletedLinksFromRetainedRecords(rc.writer.GetPages(), deletedPageIDs)
+	}
 
 	rewriteStats, err := finalizeTraversalOutput(rc.cfg.Output.Dir, rc.writer)
 	if err != nil {
@@ -496,7 +626,7 @@ func finalizeRun(rc *runContext, metrics *runMetrics) (*runFinalizeResult, error
 	}
 
 	successfulAdvanced := false
-	if metrics.errorCount == 0 {
+	if metrics.errorCount == 0 && !incomplete {
 		if err := rc.writer.MarkSuccessfulCheckpoint(rc.mode, rc.writer.CrawlStartedAt(), checkpointCompletedAt); err != nil {
 			return nil, fmt.Errorf("set successful crawl checkpoint: %w", err)
 		}
@@ -559,7 +689,6 @@ func printRunSummary(rc *runContext, metrics *runMetrics, finalizeResult *runFin
 	fmt.Printf("Pages detected as deleted: %d\n", metrics.deletedCount)
 	fmt.Printf("Internal crawl links discovered (edge count): %d\n", stats.TotalLinks)
 	fmt.Printf("Unique internal target pages linked: %d\n", stats.UniqueInternalTargets)
-	fmt.Printf("External links skipped (host filter): %d\n", stats.ExternalLinksSkipped)
 	if rc.dryRun {
 		fmt.Printf("Link rewrite pass: skipped (dry-run)\n")
 	} else {

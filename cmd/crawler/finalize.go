@@ -44,7 +44,27 @@ func finalizeTraversalOutput(outputDir string, w *store.Writer) (links.RewriteSt
 	pagesByID := w.GetPages()
 	rebuildIncomingLinks(pagesByID)
 
+	// A retained record whose file is gone is neither a rewrite source nor a target: excluding
+	// it leaves links to it unchanged instead of failing the pass.
+	missing := make(map[string]store.PageRecord)
+	for pageID, record := range pagesByID {
+		localPath := normalizeManagedPath(record.LocalPath)
+		if localPath == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, filepath.FromSlash(localPath))); err != nil {
+			if !os.IsNotExist(err) {
+				return links.RewriteStats{}, fmt.Errorf("stat page artifact %s: %w", localPath, err)
+			}
+			missing[pageID] = record
+			delete(pagesByID, pageID)
+		}
+	}
+
 	stats, err := links.RewriteCrawledPageLinks(outputDir, pagesByID)
+	for pageID, record := range missing {
+		pagesByID[pageID] = record
+	}
 	if err != nil {
 		return stats, err
 	}
@@ -128,22 +148,68 @@ type artifactReconcileStats struct {
 	Deleted int
 }
 
-func pruneMetadataToCrawledSet(pages map[string]store.PageRecord, crawlResults map[string]*crawl.CrawledPage) {
+// pruneMetadataToCrawledSet drops metadata for pages the crawl did not reach. When discovery
+// was incomplete, only confirmed deletions are dropped: an unreached page may still be
+// reachable through the discovery step that failed.
+func pruneMetadataToCrawledSet(pages map[string]store.PageRecord, crawlResults map[string]*crawl.CrawledPage, keepUnreachable bool) {
 	if len(pages) == 0 {
 		return
 	}
 	reachable := make(map[string]struct{}, len(crawlResults))
+	deleted := make(map[string]struct{})
 	for _, crawledPage := range crawlResults {
-		if crawledPage == nil || crawledPage.Deleted {
+		if crawledPage == nil {
 			continue
 		}
-		reachable[store.PageKey(crawledPage.Host, crawledPage.ID)] = struct{}{}
+		key := store.PageKey(crawledPage.Host, crawledPage.ID)
+		if crawledPage.Deleted {
+			deleted[key] = struct{}{}
+			continue
+		}
+		reachable[key] = struct{}{}
 	}
 	for pageID := range pages {
-		if _, ok := reachable[pageID]; !ok {
-			delete(pages, pageID)
+		if _, ok := reachable[pageID]; ok {
+			continue
 		}
+		if keepUnreachable {
+			if _, gone := deleted[pageID]; !gone {
+				continue
+			}
+		}
+		delete(pages, pageID)
 	}
+}
+
+// pruneDeletedLinksFromRetainedRecords drops references to confirmed deletions from the
+// records kept because discovery was incomplete. It never mutates the shared slices.
+func pruneDeletedLinksFromRetainedRecords(pages map[string]store.PageRecord, deleted map[string]struct{}) {
+	if len(deleted) == 0 {
+		return
+	}
+	for key, record := range pages {
+		record.OutgoingLinks = withoutDeletedLinkIDs(record.OutgoingLinks, deleted)
+		record.ContentLinks = withoutDeletedLinkIDs(record.ContentLinks, deleted)
+		pages[key] = record
+	}
+}
+
+func withoutDeletedLinkIDs(ids []string, deleted map[string]struct{}) []string {
+	if len(ids) == 0 {
+		return ids
+	}
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if _, gone := deleted[id]; gone {
+			continue
+		}
+		out = append(out, id)
+	}
+	if len(out) == len(ids) {
+		return ids
+	}
+
+	return out
 }
 
 // reconcileManagedArtifacts removes artifacts recorded by a previous crawl that
