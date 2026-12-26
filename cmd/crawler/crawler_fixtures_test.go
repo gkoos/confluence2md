@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 var updateFixtures = flag.Bool("update", false, "rewrite the crawler fixture goldens")
@@ -25,9 +26,12 @@ var updateFixtures = flag.Bool("update", false, "rewrite the crawler fixture gol
 const (
 	fixtureDir  = "testdata/crawler-fixtures/site"
 	fixtureHost = "fixture.atlassian.net"
+	// fixtureClockWindow is how close to now a timestamp must be to count as one the run wrote.
+	fixtureClockWindow = time.Hour
 )
 
-var fixtureTimePattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z`)
+// fixtureTimePattern matches an RFC3339 timestamp, with Z or a numeric offset.
+var fixtureTimePattern = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`)
 
 type fixtureAttachment struct {
 	ID        string `json:"id"`
@@ -114,14 +118,45 @@ func loadFixtureSite(t *testing.T) fixtureSite {
 	return site
 }
 
-// normalise replaces what changes between runs: the test server's address and the clock.
+// normalise replaces what changes between runs: the test server's address and the timestamps
+// the run wrote. The dates recorded in site.json stay as they are, so the goldens check them.
 func normalise(text string, authority string) string {
 	flat := strings.ReplaceAll(authority, ":", "_")
 	text = strings.ReplaceAll(text, "http://"+authority, "https://"+fixtureHost)
 	text = strings.ReplaceAll(text, authority, fixtureHost)
 	text = strings.ReplaceAll(text, flat, fixtureHost)
 
-	return fixtureTimePattern.ReplaceAllString(text, "<time>")
+	return normaliseClock(text)
+}
+
+// normaliseClock replaces timestamps close to now with <time>.
+func normaliseClock(text string) string {
+	now := time.Now()
+
+	return fixtureTimePattern.ReplaceAllStringFunc(text, func(match string) string {
+		stamp, err := time.Parse(time.RFC3339Nano, match)
+		if err != nil {
+			return match
+		}
+		if stamp.Before(now.Add(-fixtureClockWindow)) || stamp.After(now.Add(fixtureClockWindow)) {
+			return match
+		}
+
+		return "<time>"
+	})
+}
+
+func TestNormaliseClock(t *testing.T) {
+	now := time.Now()
+	utc := now.Format(time.RFC3339)
+	offset := now.In(time.FixedZone("CET", 3600)).Format(time.RFC3339Nano)
+	fixtureDate := "2026-01-05T09:00:00Z"
+
+	got := normaliseClock(utc + " " + offset + " " + fixtureDate)
+	want := "<time> <time> " + fixtureDate
+	if got != want {
+		t.Fatalf("normaliseClock = %q, want %q", got, want)
+	}
 }
 
 func snapshotDir(t *testing.T, dir string, authority string) map[string]string {
