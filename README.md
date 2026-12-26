@@ -337,6 +337,13 @@ Note: current output commit behavior is direct-write (non-transactional).
 
 Note: with `follow_children: true`, the first updates run over metadata written by version 1.7.0 or earlier re-processes every page in full. That metadata does not record which links came from page content and which came from child pages, so no page can be reused. Expect that run to take as long as a full crawl and to make as many API calls. Later updates runs reuse clean pages as usual.
 
+Note: updates mode also discovers changes that leave a page's version, title and attachments
+untouched. Footer comments and `contentbylabel` macro results are re-read for reused pages
+and merged into the link graph; a page whose rendered comments or macro targets changed is
+rendered again, even when it is otherwise clean. The updates run reuses body links from the
+previous metadata, so the first run after this version re-fetches every page once to record
+the per-source link baselines the refresh relies on.
+
 ## How It Works
 
 ### Filename Conventions
