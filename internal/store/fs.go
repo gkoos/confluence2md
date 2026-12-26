@@ -30,6 +30,8 @@ type PageRecord struct {
 	OutgoingLinks       []string  `json:"outgoing_links"`                  // page IDs this page links to
 	ContentLinks        []string  `json:"content_links"`                   // links from page content, comments and macros
 	BodyLinks           []string  `json:"body_links"`                      // links from the page body only
+	MacroLinks          []string  `json:"macro_links"`                     // macro targets the page was last rendered with
+	LinkHosts           []string  `json:"link_hosts"`                      // hosts the body links were extracted for
 	MacroCQLs           []string  `json:"macro_cqls,omitempty"`            // contentbylabel queries of the body
 	ChildrenMacro       bool      `json:"children_macro,omitempty"`        // the body lists its child pages
 	CommentsFingerprint string    `json:"comments_fingerprint,omitempty"`  // digest of the rendered comments

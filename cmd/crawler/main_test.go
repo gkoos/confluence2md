@@ -201,10 +201,13 @@ func TestPruneDeletedLinksFromRetainedRecords(t *testing.T) {
 	pruneDeletedLinksFromRetainedRecords(pages, map[string]struct{}{deleted: {}})
 
 	record := pages[key]
-	for name, ids := range map[string][]string{"outgoing": record.OutgoingLinks, "content": record.ContentLinks, "body": record.BodyLinks} {
+	for name, ids := range map[string][]string{"outgoing": record.OutgoingLinks, "content": record.ContentLinks} {
 		if len(ids) != 1 || ids[0] != key {
 			t.Fatalf("%s links = %v, want only the kept page", name, ids)
 		}
+	}
+	if len(record.BodyLinks) != 2 {
+		t.Fatalf("body links = %v, want the cached body links kept for rediscovery", record.BodyLinks)
 	}
 	if len(outgoing) != 2 {
 		t.Fatal("the shared slice must not be mutated")

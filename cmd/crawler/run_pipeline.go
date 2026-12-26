@@ -245,7 +245,6 @@ func pruneDeletedOutgoingLinks(crawlResults map[string]*crawl.CrawledPage, delet
 		}
 		crawledPage.OutgoingLinks = withoutDeletedRefs(crawledPage.OutgoingLinks, deletedPageIDs)
 		crawledPage.ContentLinks = withoutDeletedRefs(crawledPage.ContentLinks, deletedPageIDs)
-		crawledPage.BodyLinks = withoutDeletedRefs(crawledPage.BodyLinks, deletedPageIDs)
 	}
 }
 
@@ -294,12 +293,15 @@ func processReusedPage(rc *runContext, metrics *runMetrics, pageID int64, crawle
 		record.ContentLinks = pageRefsToStringIDs(crawledPage.ContentLinks)
 	}
 	record.BodyLinks = pageRefsToStringIDs(crawledPage.BodyLinks)
+	record.MacroLinks = pageRefsToStringIDs(crawledPage.MacroLinks)
+	record.LinkHosts = crawledPage.LinkHosts
 	record.MacroCQLs = crawledPage.MacroCQLs
 	record.ChildrenMacro = crawledPage.ChildrenMacro
 	record.CommentsFingerprint = crawledPage.CommentsFingerprint
 	record.IncomingLinks = []string{}
 	record.CommentCount = crawledPage.CommentCount
 	record.CommentsFetchError = crawledPage.CommentFetchError
+	record.CommentsLastFetched = time.Now().UTC()
 	if crawledPage.CommentFetchError != "" {
 		logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.CommentFetchError)
 		metrics.commentFetchFailures++
@@ -364,10 +366,17 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		if crawledPage.AttachmentFetchError != "" {
 			logPageWithLevel("WARN", crawledPage.Host, pageID, "%s", crawledPage.AttachmentFetchError)
 		}
+		previous, hasPrevious := rc.previousPages[pageIDStr]
+		reuseAttachments := hasPrevious &&
+			previous.AttachmentSignature == crawledPage.AttachmentSignature &&
+			attachmentsPresent(rc.cfg.Output.Dir, previous.Attachments)
 		var results []store.AttachmentResult
-		if rc.dryRun {
+		switch {
+		case reuseAttachments:
 			results = previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
-		} else {
+		case rc.dryRun:
+			results = previewPageAttachments(pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB)
+		default:
 			results = store.DownloadPageAttachments(ctx, rc.cfg.Output.Dir, pageIDStr, crawledPage.Attachments, rc.cfg.Attachments.MaxSizeMB, rc.clientFor(crawledPage.Host))
 		}
 		for _, r := range results {
@@ -375,6 +384,10 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 				logPageAttachmentWarning(crawledPage.Host, pageID, r.Error)
 			} else if r.Filename != "" {
 				savedAttachments = append(savedAttachments, r.Filename)
+				if reuseAttachments {
+					metrics.attachmentsReused++
+					continue
+				}
 				metrics.attachmentsDownloaded++
 				artifactPath := filepath.ToSlash(filepath.Join("attachments", r.Filename))
 				recordManagedArtifact(metrics, rc.oldManagedArtifacts, artifactPath)
@@ -412,6 +425,8 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 		OutgoingLinks:       pageRefsToStringIDs(crawledPage.OutgoingLinks),
 		ContentLinks:        pageRefsToStringIDs(crawledPage.ContentLinks),
 		BodyLinks:           pageRefsToStringIDs(crawledPage.BodyLinks),
+		MacroLinks:          pageRefsToStringIDs(crawledPage.MacroLinks),
+		LinkHosts:           crawledPage.LinkHosts,
 		MacroCQLs:           crawledPage.MacroCQLs,
 		ChildrenMacro:       crawledPage.ChildrenMacro,
 		CommentsFingerprint: crawledPage.CommentsFingerprint,
@@ -464,6 +479,24 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	}
 	metrics.successCount++
 	return nil
+}
+
+// attachmentsPresent reports whether every recorded attachment file still exists.
+func attachmentsPresent(outputDir string, filenames []string) bool {
+	if len(filenames) == 0 {
+		return false
+	}
+	for _, filename := range filenames {
+		filename = strings.TrimSpace(filename)
+		if filename == "" {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(outputDir, "attachments", filename)); err != nil {
+			return false
+		}
+	}
+
+	return true
 }
 
 func reusedPageArtifactMissing(outputDir string, record store.PageRecord) bool {

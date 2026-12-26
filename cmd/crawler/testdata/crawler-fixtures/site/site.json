@@ -105,6 +105,8 @@
             "content": [
               {"type": "text", "text": "Reachable from two seeds; see the "},
               {"type": "text", "text": "runbook", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/2001/Runbook"}}]},
+              {"type": "text", "text": " and the "},
+              {"type": "text", "text": "macro page", "marks": [{"type": "link", "attrs": {"href": "/wiki/spaces/DOCS/pages/3001/Macro+Page"}}]},
               {"type": "text", "text": "."}
             ]
           }
@@ -173,6 +175,55 @@
             ]
           }
         ]
+      }
+    },
+    "3001": {
+      "title": "Macro Page",
+      "version": 1,
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-13T09:00:00Z",
+      "versionCreatedAt": "2026-01-13T09:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [
+          {"type": "paragraph", "content": [{"type": "text", "text": "Dynamic macro page."}]},
+          {
+            "type": "extension",
+            "attrs": {
+              "extensionType": "com.atlassian.confluence.macro.core",
+              "extensionKey": "contentbylabel",
+              "parameters": {"macroParams": {"cql": {"value": "label = docs"}}}
+            }
+          }
+        ]
+      }
+    },
+    "3002": {
+      "title": "Macro Target",
+      "version": 1,
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-13T10:00:00Z",
+      "versionCreatedAt": "2026-01-13T10:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Listed by the macro."}]}]
+      }
+    },
+    "3003": {
+      "title": "Macro Newcomer",
+      "version": 1,
+      "authorId": "u1",
+      "versionAuthorId": "u1",
+      "createdAt": "2026-01-13T11:00:00Z",
+      "versionCreatedAt": "2026-01-13T11:00:00Z",
+      "body": {
+        "type": "doc",
+        "version": 1,
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Joined the macro result later."}]}]
       }
     }
   },
@@ -299,5 +350,22 @@
   "failures": {
     "full": {"page:1007": 500, "comments:1002": 500, "redirect:a-spec": 500},
     "updates": {"page:1007": 500, "comments:1002": 500, "redirect:a-spec": 500}
+  },
+  "search": {
+    "label = docs": ["3002"]
+  },
+  "dynamic": {
+    "comments": {
+      "5002": {
+        "pageId": "1001",
+        "parentId": "5001",
+        "authorId": "u2",
+        "createdAt": "2026-01-07T09:00:00Z",
+        "body": {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Thanks, revised."}]}]}
+      }
+    },
+    "search": {
+      "label = docs": ["3002", "3003"]
+    }
   }
 }

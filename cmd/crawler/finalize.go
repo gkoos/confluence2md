@@ -53,6 +53,9 @@ func finalizeTraversalOutput(outputDir string, w *store.Writer) (links.RewriteSt
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(outputDir, filepath.FromSlash(localPath))); err != nil {
+			if !os.IsNotExist(err) {
+				return links.RewriteStats{}, fmt.Errorf("stat page artifact %s: %w", localPath, err)
+			}
 			missing[pageID] = record
 			delete(pagesByID, pageID)
 		}
@@ -187,7 +190,6 @@ func pruneDeletedLinksFromRetainedRecords(pages map[string]store.PageRecord, del
 	for key, record := range pages {
 		record.OutgoingLinks = withoutDeletedLinkIDs(record.OutgoingLinks, deleted)
 		record.ContentLinks = withoutDeletedLinkIDs(record.ContentLinks, deleted)
-		record.BodyLinks = withoutDeletedLinkIDs(record.BodyLinks, deleted)
 		pages[key] = record
 	}
 }
