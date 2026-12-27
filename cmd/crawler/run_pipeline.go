@@ -10,12 +10,12 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/crawl"
 	"github.com/gkoos/confluence2md/internal/events"
 	"github.com/gkoos/confluence2md/internal/links"
 	"github.com/gkoos/confluence2md/internal/store"
 	confluenceclient "github.com/gkoos/eris-connectors/confluence"
+	confluencemarkdown "github.com/gkoos/eris-connectors/confluence/markdown"
 )
 
 type runContext struct {
@@ -408,7 +408,7 @@ func processRerenderedPage(ctx context.Context, rc *runContext, metrics *runMetr
 	}
 
 	if !rc.dryRun {
-		commentsMD := convert.CommentsToMarkdown(crawledPage.Comments)
+		commentsMD := confluencemarkdown.CommentsToMarkdown(crawledPage.Comments)
 		if commentsMD != "" {
 			absolute, err := absolutizeConfluenceLinks(commentsMD, "https://"+crawledPage.Host)
 			if err != nil {

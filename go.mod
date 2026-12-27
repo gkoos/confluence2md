@@ -3,7 +3,7 @@ module github.com/gkoos/confluence2md
 go 1.26.12
 
 require (
-	github.com/gkoos/eris-connectors v1.3.0
+	github.com/gkoos/eris-connectors v1.4.0
 	github.com/google/uuid v1.6.0
 	github.com/gosimple/slug v1.15.0
 	github.com/spf13/cobra v1.10.2
