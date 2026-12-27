@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1](https://github.com/gkoos/confluence2md/compare/v1.8.0...v1.8.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* convert pages with the shared ADF renderer ([6395cd7](https://github.com/gkoos/confluence2md/commit/6395cd7b2fee28bbe7dadcf8aee71d75652575ea))
+
 ## [1.8.0](https://github.com/gkoos/confluence2md/compare/v1.7.1...v1.8.0) (2026-12-26)
 
 
