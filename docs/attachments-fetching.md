@@ -24,7 +24,7 @@ This document explains how attachment metadata and binary files are retrieved, s
 
 ## Metadata discovery (v2)
 
-Attachment listing uses Confluence v2 API via [internal/confluence/attachments_client.go](../internal/confluence/attachments_client.go):
+Attachment listing uses Confluence v2 API via [confluence/attachments_client.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/attachments_client.go):
 
 - GetPageAttachments calls the v2 attachments list endpoint for the page.
 - Pagination is followed using cursor links until exhausted.
@@ -39,7 +39,7 @@ This stage is best-effort: failures are stored as non-fatal warnings on the page
 
 ## Binary download strategy
 
-Binary retrieval uses the documented redirect download route in [internal/confluence/attachments_client.go](../internal/confluence/attachments_client.go):
+Binary retrieval uses the documented redirect download route in [confluence/attachments_client.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/attachments_client.go):
 
 1. Build redirect endpoint:
    - /wiki/rest/api/content/{pageId}/child/attachment/{attachmentId}/download
@@ -90,8 +90,8 @@ This matches the crawler's resilience model for comments and other non-critical 
 
 ## Relevant code paths
 
-- Discovery and download client: [internal/confluence/attachments_client.go](../internal/confluence/attachments_client.go)
+- Discovery and download client: [confluence/attachments_client.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/attachments_client.go)
 - Crawl orchestration: [internal/crawl/full.go](../internal/crawl/full.go)
 - Attachment file persistence: [internal/store/attachments.go](../internal/store/attachments.go)
 - Placeholder rewrite during page write: [cmd/crawler/link_utils.go](../cmd/crawler/link_utils.go)
-- Image placeholder emission in conversion: [internal/convert/parser.go](../internal/convert/parser.go)
+- Image placeholder emission in conversion: [confluence/markdown/adf_inline.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_inline.go)

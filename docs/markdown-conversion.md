@@ -11,13 +11,15 @@ Convert a Confluence page body — delivered as Atlassian Document Format (ADF) 
 
 ## Entry point
 
-Conversion starts in [internal/convert/markdown.go](../internal/convert/markdown.go) via `ToMarkdown`.
+Conversion starts in [confluence/markdown/markdown.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/markdown.go) via `ToMarkdown`.
+
+The renderer is the shared package `github.com/gkoos/eris-connectors/confluence/markdown`. This repository imports it for page bodies and comments and keeps only the export-specific parts (front matter, link rewriting, file layout).
 
 High-level flow:
 
 1. Receive the raw ADF JSON string (`atlas_doc_format` representation from the v2 API).
-2. Unmarshal into `ADFDoc` / `ADFNode` structs defined in [internal/convert/adf_types.go](../internal/convert/adf_types.go).
-3. Walk the node tree with `Walk` in [internal/convert/adf_render.go](../internal/convert/adf_render.go), dispatching each node type through the `Registry`.
+2. Unmarshal into `ADFDoc` / `ADFNode` structs defined in [confluence/markdown/adf_types.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_types.go).
+3. Walk the node tree with `Walk` in [confluence/markdown/adf_render.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_render.go), dispatching each node type through the `Registry`.
 4. Run normalization helpers to enforce safe spacing and block boundaries.
 
 ## Renderer architecture
@@ -44,7 +46,7 @@ Render context (`RenderContext`) carries mutable state threaded through the walk
 
 ### Block renderers
 
-Located in [internal/convert/adf_blocks.go](../internal/convert/adf_blocks.go):
+Located in [confluence/markdown/adf_blocks.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_blocks.go):
 
 | Node type | Output |
 |---|---|
@@ -63,7 +65,7 @@ Located in [internal/convert/adf_blocks.go](../internal/convert/adf_blocks.go):
 
 ### Inline renderers
 
-Located in [internal/convert/adf_inline.go](../internal/convert/adf_inline.go):
+Located in [confluence/markdown/adf_inline.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_inline.go):
 
 | Node type | Output |
 |---|---|
@@ -78,18 +80,18 @@ Located in [internal/convert/adf_inline.go](../internal/convert/adf_inline.go):
 
 ### Marks
 
-Located in [internal/convert/adf_marks.go](../internal/convert/adf_marks.go). Applied in this order to avoid nesting conflicts: `code` → `subsup` → `link` → `strong` → `em` → `strike` → `underline`. The `textColor` mark is intentionally ignored (Markdown has no colour syntax).
+Located in [confluence/markdown/adf_marks.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_marks.go). Applied in this order to avoid nesting conflicts: `code` → `subsup` → `link` → `strong` → `em` → `strike` → `underline`. The `textColor` mark is intentionally ignored (Markdown has no colour syntax).
 
 ### Extension handler
 
-Located in [internal/convert/adf_extension.go](../internal/convert/adf_extension.go):
+Located in [confluence/markdown/adf_extension.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_extension.go):
 
 - `inlineExtension` / `extension` with `extensionKey = "jira"` → `[KEY](https://jira.atlassian.net/browse/KEY)`
 - All other extensions walk their children.
 
 ## Tables
 
-`renderTable` in [internal/convert/adf_table.go](../internal/convert/adf_table.go) examines every cell's `rowspan` / `colspan` attrs before choosing an output format:
+`renderTable` in [confluence/markdown/adf_table.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/adf_table.go) examines every cell's `rowspan` / `colspan` attrs before choosing an output format:
 
 - No spans → GFM pipe table (fully Markdown-compatible)
 - Any span > 1 → raw `<table>` HTML (Markdown cannot represent spanning cells)
@@ -134,7 +136,7 @@ The `attachment://uuid` scheme is an internal placeholder resolved after binary 
 
 ## Normalization stage
 
-After raw rendering, `normalizeMarkdown` in [internal/convert/markdown.go](../internal/convert/markdown.go):
+After raw rendering, `normalizeMarkdown` in [confluence/markdown/markdown.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/markdown.go):
 
 - Collapses excessive blank lines
 - Preserves fenced code blocks
@@ -151,11 +153,21 @@ After raw rendering, `normalizeMarkdown` in [internal/convert/markdown.go](../in
 - It does not fetch comments itself.
   - Comment retrieval is a separate pipeline concern.
 
+## Updates mode and renderer changes
+
+Updates mode reuses the previously rendered Markdown for a page whose version, comments and
+macro results did not change, so pages exported before a renderer change keep their earlier
+output. Run a full crawl (`--mode full`) after upgrading to re-render an existing export with
+the current renderer.
+
 ## Regression safety
 
-Conversion behavior is protected by tests in [internal/convert/markdown_test.go](../internal/convert/markdown_test.go), including:
+Conversion behavior is protected by tests in the shared package
+([confluence/markdown](https://github.com/gkoos/eris-connectors/tree/main/confluence/markdown),
+starting with [markdown_test.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/markdown_test.go)), including:
 
 - Targeted unit tests for known fragile formatting rules
-- Golden fixture tests under [internal/convert/testdata/golden](../internal/convert/testdata/golden)
+- Golden fixture tests under [testdata/golden](https://github.com/gkoos/eris-connectors/tree/main/confluence/markdown/testdata/golden)
 
-When changing conversion behavior, update or add golden fixtures intentionally so output drift is explicit and reviewed.
+When changing conversion behavior, update or add golden fixtures there intentionally so output
+drift is explicit and reviewed.

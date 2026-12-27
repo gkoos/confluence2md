@@ -6,8 +6,8 @@ This document describes how page comments are fetched and enriched before render
 
 Comments fetching is separate from page-body conversion:
 
-- Fetching/enrichment: [internal/confluence/comments_client.go](../internal/confluence/comments_client.go)
-- Rendering: [internal/convert/comments.go](../internal/convert/comments.go)
+- Fetching/enrichment: [confluence/comments_client.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/comments_client.go)
+- Rendering: [confluence/markdown/comments.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/comments.go)
 
 ## API strategy
 
@@ -54,6 +54,6 @@ Any response with `_links.next` continues pagination. Relative `next` links are 
 
 `GetPageComments` returns a flat `[]CommentData` including parent IDs.
 
-- Thread/order logic is handled in [internal/convert/comments.go](../internal/convert/comments.go).
+- Thread/order logic is handled in [confluence/markdown/comments.go](https://github.com/gkoos/eris-connectors/blob/main/confluence/markdown/comments.go).
 - Body text is passed as ADF JSON (`atlas_doc_format`) and converted to Markdown by `ToMarkdown` during rendering.
 
