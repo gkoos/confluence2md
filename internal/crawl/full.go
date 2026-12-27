@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/gkoos/eris-connectors/confluence"
+	confluencemarkdown "github.com/gkoos/eris-connectors/confluence/markdown"
 
 	"github.com/gkoos/confluence2md/internal/config"
-	"github.com/gkoos/confluence2md/internal/convert"
 	"github.com/gkoos/confluence2md/internal/events"
 	"github.com/gkoos/confluence2md/internal/store"
 )
@@ -417,7 +417,7 @@ func (cs *CrawlSession) rerenderPage(ctx context.Context, page *confluence.Page,
 
 		return rendered
 	}
-	markdown, err := convert.ToMarkdown(fetched.Body.ADF.Value)
+	markdown, err := confluencemarkdown.ToMarkdown(fetched.Body.ADF.Value)
 	if err != nil {
 		rendered.FetchError = fmt.Sprintf("convert failed: %v", err)
 
@@ -487,7 +487,7 @@ func (cs *CrawlSession) fetchedPage(ctx context.Context, res *confluence.Result,
 		return adapted
 	}
 
-	markdown, err := convert.ToMarkdown(page.Body)
+	markdown, err := confluencemarkdown.ToMarkdown(page.Body)
 	if err != nil {
 		adapted.FetchError = fmt.Sprintf("convert failed: %v", err)
 
@@ -738,7 +738,7 @@ func commentsFingerprint(comments []confluence.CommentData) string {
 	if len(comments) == 0 {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(convert.CommentsToMarkdown(comments)))
+	sum := sha256.Sum256([]byte(confluencemarkdown.CommentsToMarkdown(comments)))
 
 	return hex.EncodeToString(sum[:])
 }

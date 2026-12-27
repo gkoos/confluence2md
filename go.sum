@@ -11,6 +11,8 @@ github.com/fsnotify/fsnotify v1.9.0 h1:2Ml+OJNzbYCTzsxtv8vKSFD9PbJjmhYF14k/jKC7S
 github.com/fsnotify/fsnotify v1.9.0/go.mod h1:8jBTzvmWwFyi3Pb8djgCCO5IBqzKJ/Jwo8TRcHyHii0=
 github.com/gkoos/eris-connectors v1.3.0 h1:Xgbx5N3wjOJbwN1UFL6NYrU/HJNhNeNDYMZByRD4pUo=
 github.com/gkoos/eris-connectors v1.3.0/go.mod h1:ekl/8wWJEC7BPdv3NhL1kAJiZnAqwYUSB0Y6z0BxtUE=
+github.com/gkoos/eris-connectors v1.4.0 h1:v/hOkLcIhoYPMHbwd0zO2YKBCOMmdoLFKml8sI7JhsY=
+github.com/gkoos/eris-connectors v1.4.0/go.mod h1:ekl/8wWJEC7BPdv3NhL1kAJiZnAqwYUSB0Y6z0BxtUE=
 github.com/go-viper/mapstructure/v2 v2.4.0 h1:EBsztssimR/CONLSZZ04E8qAkxNYq4Qp9LvH92wZUgs=
 github.com/go-viper/mapstructure/v2 v2.4.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=
