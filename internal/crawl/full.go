@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gkoos/eris-connectors/confluence"
-	confluencemarkdown "github.com/gkoos/eris-connectors/confluence/markdown"
+	"github.com/gkoos/eris/connectors/confluence"
+	confluencemarkdown "github.com/gkoos/eris/connectors/confluence/markdown"
 
 	"github.com/gkoos/confluence2md/internal/config"
 	"github.com/gkoos/confluence2md/internal/events"

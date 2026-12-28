@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gkoos/eris-connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence"
 
 	"github.com/gkoos/confluence2md/internal/store"
 )

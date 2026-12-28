@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/gkoos/confluence2md/internal/store"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
+	confluenceclient "github.com/gkoos/eris/connectors/confluence"
 )
 
 // TestAttachmentPreviewMatchesDownloadClassification pins the invariant behind the

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gkoos/eris-connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence"
 
 	"github.com/gkoos/confluence2md/internal/config"
 	"github.com/gkoos/confluence2md/internal/store"

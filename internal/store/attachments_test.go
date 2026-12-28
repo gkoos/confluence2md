@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gkoos/eris-connectors/confluence"
+	"github.com/gkoos/eris/connectors/confluence"
 )
 
 func TestDownloadPageAttachments_PropagatesFileID(t *testing.T) {

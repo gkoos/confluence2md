@@ -175,8 +175,7 @@ conflating two concepts that must not be conflated:
 
 - **`SiteURL()`** — the tenant domain. Used only for values that land in
   emitted artifacts: the canonical `webui` URL in front matter and
-  `metadata.json`, link-scope host matching (`confluence/links.go` in
-  `eris-connectors`),
+  `metadata.json`, link-scope host matching (`connectors/confluence/links.go`),
   and link absolutisation (`cmd/crawler/link_utils.go`). This value MUST NOT
   vary with credential style, because output must be byte-identical between
   a classic and a scoped token given the same source state (FR-013, SC-006,
@@ -191,7 +190,7 @@ hand-built endpoint (CQL search, comments, attachments, user lookup) and the
 `go-atlassian` client construction use the API base. This is what makes
 output determinism hold by construction rather than by testing discipline
 alone (though it is also covered by tests — see the shared package's tests in
-`eris-connectors/confluence`, `client_test.go` and `links_test.go`).
+`connectors/confluence`, `client_test.go` and `links_test.go`).
 
 Credential style (`confluence.auth_mode`: `auto` | `classic` | `scoped`) is
 resolved once at startup by probing — fetching the first configured seed
@@ -209,7 +208,7 @@ the crawl can begin, and removes the space-read scope from the required set.
 Basic Auth credentials are attached only to hosts derived from the two known
 bases (API base host, plus the site host whenever it differs — i.e. in
 scoped mode), computed once at client construction
-(`credentialOriginAllowlist` in `eris-connectors/confluence/http_helpers.go`). An
+(`credentialOriginAllowlist` in `connectors/confluence/http_helpers.go`). An
 unparseable or unlisted destination — including a redirect `Location` — never
 receives credentials. This widens the previous single-host equality check
 (`sameHost`) into an allowlist without weakening its fail-closed property:
@@ -275,13 +274,13 @@ composite page identity:
   visited set, results map, the metadata `pages` map, and the link graph.
   Numeric page IDs are only unique within a tenant, so a bare ID would collide
   across hosts.
-- **Per-host clients** (`confluence.ClientSet` in `eris-connectors`) route every fetch to
+- **Per-host clients** (`confluence.ClientSet` in `connectors/confluence`) route every fetch to
   the correct tenant, with per-host auth resolution (classic/scoped probe and
   cloud-ID resolution). A single shared credential (`username`/`token`/
   `auth_mode`) is applied to every host; per-host credentials are a deferred
   enhancement and are documented as such in `README.md` and
   `config.example.yaml`.
-- **Host-aware link scope** (`confluence/links.go` in `eris-connectors`) attributes each discovered link
+- **Host-aware link scope** (`connectors/confluence/links.go`) attributes each discovered link
   to its target host (relative links resolve to the source page's host), so a
   cross-host link is discovered with the correct host and fetched from the
   correct tenant. Each `(host, pageID)` is fetched and rendered exactly once,

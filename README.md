@@ -29,7 +29,7 @@ What you get:
 
 ## Part of the Eris Platform
 
-`confluence2md` is the collection step of the [Eris](https://github.com/gkoos/eris) platform. Pair it with [`eris`](https://github.com/gkoos/eris) to build a searchable SQLite index from its export (or from folders and documents directly), and [`eris-mcp`](https://github.com/gkoos/eris-mcp) to query that index from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
+`confluence2md` is the collection step of the [Eris](https://github.com/gkoos/eris) platform. Pair it with [`eris`](https://github.com/gkoos/eris) to build a searchable SQLite index from its export (or from folders and documents directly), and [`eris-mcp`](https://github.com/gkoos/eris/blob/main/docs/mcp.md) to query that index from any AI client. See [docs/platform.md](docs/platform.md) for the full architecture.
 
 ## What It Does
 

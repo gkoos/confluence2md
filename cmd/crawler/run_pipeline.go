@@ -14,8 +14,8 @@ import (
 	"github.com/gkoos/confluence2md/internal/events"
 	"github.com/gkoos/confluence2md/internal/links"
 	"github.com/gkoos/confluence2md/internal/store"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
-	confluencemarkdown "github.com/gkoos/eris-connectors/confluence/markdown"
+	confluenceclient "github.com/gkoos/eris/connectors/confluence"
+	confluencemarkdown "github.com/gkoos/eris/connectors/confluence/markdown"
 )
 
 type runContext struct {
