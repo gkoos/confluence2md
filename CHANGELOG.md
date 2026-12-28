@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.2](https://github.com/gkoos/confluence2md/compare/v1.8.1...v1.8.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** use the shared connectors from the eris module ([#143](https://github.com/gkoos/confluence2md/issues/143)) ([6706fc2](https://github.com/gkoos/confluence2md/commit/6706fc237da74d4f51f6b54e045d50b1268400f2))
+
 ## [1.8.1](https://github.com/gkoos/confluence2md/compare/v1.8.0...v1.8.1) (2026-12-27)
 
 
