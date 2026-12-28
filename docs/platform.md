@@ -8,7 +8,7 @@ Tools that together form a local-first knowledge pipeline — from raw sources t
 |------|------|
 | [`confluence2md`](https://github.com/gkoos/confluence2md) | Crawls Confluence and exports pages as local Markdown files |
 | [`eris`](https://github.com/gkoos/eris) | Indexes `confluence2md` exports, folders of Markdown/text files and PDF/Office/RTF documents into a searchable SQLite database |
-| [`eris-mcp`](https://github.com/gkoos/eris-mcp) | Exposes the index to AI clients via the Model Context Protocol |
+| [`eris-mcp`](https://github.com/gkoos/eris/blob/main/docs/mcp.md) | Exposes the index to AI clients via the Model Context Protocol |
 
 ## Architecture
 
@@ -40,11 +40,11 @@ confluence2md --config config.yaml
 eris index ./output
 
 # 3. Configure your AI client to use the MCP server
-#    (see eris-mcp README for VS Code / Claude Code setup)
+#    (see https://github.com/gkoos/eris/blob/main/docs/mcp.md for VS Code / Claude Code setup)
 ```
 
 ## Repository Links
 
 - [confluence2md](https://github.com/gkoos/confluence2md) — crawler and converter
 - [eris](https://github.com/gkoos/eris) — hybrid search indexer
-- [eris-mcp](https://github.com/gkoos/eris-mcp) — MCP server for AI clients
+- [eris-mcp](https://github.com/gkoos/eris/blob/main/docs/mcp.md) — MCP server for AI clients

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/gkoos/confluence2md/internal/store"
-	confluenceclient "github.com/gkoos/eris-connectors/confluence"
+	confluenceclient "github.com/gkoos/eris/connectors/confluence"
 )
 
 var (
