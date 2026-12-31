@@ -121,7 +121,8 @@ func extractFragment(link string) string {
 	if err != nil {
 		return ""
 	}
-	return u.Fragment
+	// Keep encoded delimiters and whitespace escaped in the Markdown destination.
+	return u.EscapedFragment()
 }
 
 // rewriteLinkDestinations rewrites every inline Markdown link and image
