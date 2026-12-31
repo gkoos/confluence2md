@@ -728,3 +728,22 @@ func TestCrawlerFixtures(t *testing.T) {
 	compareFixtureGolden(t, "partial", runFixtureScenario(t, fs, server.URL, "partial", "updates", false, outDir))
 	compareFixtureGolden(t, "dry", runFixtureScenario(t, fs, server.URL, "full", "full", true, t.TempDir()))
 }
+
+// A full export must keep escaped fragments valid when converting crawl links
+// to relative Markdown destinations.
+func TestCrawlerExportPreservesEscapedFragment(t *testing.T) {
+	site := loadFixtureSite(t)
+	page := site.Pages["1001"]
+	page.Body = bytes.Replace(page.Body,
+		[]byte("/wiki/spaces/DOCS/pages/1002/Install"),
+		[]byte("/wiki/spaces/DOCS/pages/1002/Install#Release%20notes%29"), 1)
+	site.Pages["1001"] = page
+	fs, server := newFixtureServer(t, site)
+
+	snapshot := runFixtureScenario(t, fs, server.URL, "full", "full", false, t.TempDir())
+	got := snapshot.Files["getting-started_fixture.atlassian.net_1001.md"]
+	want := "[install guide](install_fixture.atlassian.net_1002.md#Release%20notes%29)"
+	if !strings.Contains(got, want) {
+		t.Fatalf("exported page missing %q:\n%s", want, got)
+	}
+}

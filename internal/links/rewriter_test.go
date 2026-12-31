@@ -133,6 +133,27 @@ func TestRewriteCrawledPageLinks_Targets(t *testing.T) {
 			rewritten: 1,
 		},
 		{
+			name:      "encoded space in a cross-page fragment is preserved",
+			content:   "[x](" + target + "#Release%20notes)\n",
+			want:      "[x](target.md#Release%20notes)\n",
+			seen:      1,
+			rewritten: 1,
+		},
+		{
+			name:      "encoded closing parenthesis does not end the destination",
+			content:   "[x](" + target + "#Section%29details)\n",
+			want:      "[x](target.md#Section%29details)\n",
+			seen:      1,
+			rewritten: 1,
+		},
+		{
+			name:      "encoded same-page fragment remains a valid Markdown link",
+			content:   "[x](https://example.atlassian.net/wiki/spaces/SFD/pages/100#50%25%20complete)\n",
+			want:      "[x](#50%25%20complete)\n",
+			seen:      1,
+			rewritten: 1,
+		},
+		{
 			name:      "link into the same page keeps only the fragment",
 			content:   "[Cognito](https://example.atlassian.net/wiki/spaces/FALSSFDO/pages/edit-v2/100#Cognito)\n",
 			want:      "[Cognito](#Cognito)\n",
